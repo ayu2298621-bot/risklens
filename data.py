@@ -208,7 +208,17 @@ def fetch(symbol: str) -> Company:
         raise ValueError(f"No annual statements on Yahoo Finance for {symbol}.")
     notes = []
     if not info.get("sector") or not info.get("longName"):
-        hit = next((h for h in search(symbol.split(".")[0]) if h["symbol"] == symbol), None)
+        hit = None
+        for q in (symbol, symbol.split(".")[0]):
+            try:
+                hit = next((h for h in search(q) if h["symbol"] == symbol), None)
+            except Exception:  # noqa: BLE001
+                hit = None
+            if hit:
+                break
+        if not hit and symbol in C.KNOWN_NAMES:
+            nm, sec, ind = C.KNOWN_NAMES[symbol]
+            hit = {"name": nm, "sector": sec, "industry": ind}
         if hit:
             info.setdefault("longName", hit["name"])
             info["sector"] = info.get("sector") or hit["sector"]

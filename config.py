@@ -58,3 +58,22 @@ SAMPLE_BOOK = [
 ]
 
 CRORE = 1e7
+
+# Fallback labels for the sample book when Yahoo's profile lookup is rate-limited
+KNOWN_NAMES = {
+    "HINDUNILVR.NS": ("Hindustan Unilever Limited", "Consumer Defensive", "Household & Personal Products"),
+    "ULTRACEMCO.NS": ("UltraTech Cement Limited", "Basic Materials", "Building Materials"),
+    "TATASTEEL.NS": ("Tata Steel Limited", "Basic Materials", "Steel"),
+    "JSWSTEEL.NS": ("JSW Steel Limited", "Basic Materials", "Steel"),
+    "TMPV.NS": ("Tata Motors Passenger Vehicles Limited", "Consumer Cyclical", "Auto Manufacturers"),
+    "INDIGO.NS": ("InterGlobe Aviation Limited", "Industrials", "Airlines"),
+    "DLF.NS": ("DLF Limited", "Real Estate", "Real Estate - Development"),
+    "GMRAIRPORT.NS": ("GMR Airports Limited", "Industrials", "Airports & Air Services"),
+    "IRB.NS": ("IRB Infrastructure Developers Limited", "Industrials", "Infrastructure Operations"),
+    "DBL.NS": ("Dilip Buildcon Limited", "Industrials", "Engineering & Construction"),
+    "SUZLON.NS": ("Suzlon Energy Limited", "Industrials", "Specialty Industrial Machinery"),
+    "RAJESHEXPO.NS": ("Rajesh Exports Limited", "Consumer Cyclical", "Luxury Goods"),
+    "ZEEL.NS": ("Zee Entertainment Enterprises Limited", "Communication Services", "Entertainment"),
+    "OLAELEC.NS": ("Ola Electric Mobility Limited", "Consumer Cyclical", "Auto Manufacturers"),
+    "IDEA.NS": ("Vodafone Idea Limited", "Communication Services", "Telecom Services"),
+}

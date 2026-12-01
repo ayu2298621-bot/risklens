@@ -130,7 +130,9 @@ RULES: (1) Use ONLY numbers present in the JSON; never compute or estimate new n
 history from memory. (3) Connect the signals: which reinforce each other, which conflict, and what that
 means for expected loss and the recommended action. (4) Name course frameworks (DSCR, Sloan ratio,
 Beneish M-score, Altman Z, Ohlson O, Benford's law, fraud triangle) and treat cases as analogies, never
-accusations. (5) Forensic signals are reasons to investigate, not proof of fraud - say so once."""
+accusations. (5) Forensic signals are reasons to investigate, not proof of fraud - say so once.
+(6) Write plain English for a busy committee: never print JSON field names or words joined with underscores
+(write "high-severity flags", not "high_flags"); write money as "₹938 crore"."""
 
 BORROWER_TASK = """Write a risk-committee note (max 300 words) with these bold headings:
 **Recommendation** (stage, action, expected loss)

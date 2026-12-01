@@ -29,6 +29,8 @@ def assess_loan(symbol: str, ead_cr: float, tenor: float, governance=None, cache
                 "lgd": b["lgd"], "ecl_cr": a["ecl"] / 1e7, "ecl_pct": a["ecl_pct"],
                 "ecl_severe_cr": a["scenarios"]["Severe"]["ecl"] / 1e7, "action": a["action"],
                 "flags_high": sum(f["severity"] == "High" for f in a["flags"]),
+                "top_flag": a["flags"][0]["title"] if a["flags"] else "",
+                "reason": a["stage_reasons"][0] if a["stage_reasons"] else "",
                 "dscr": a["ratios"]["dscr"], "debt_ebitda": a["ratios"]["debt_ebitda"], "_company": c}
     except Exception as e:  # noqa: BLE001
         return {"symbol": symbol, "error": str(e)[:100]}
