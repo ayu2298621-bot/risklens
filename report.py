@@ -17,12 +17,12 @@ def excel_pack(df: pd.DataFrame, summ: dict, limits: list[dict], watch: pd.DataF
             ["Expected loss / book", summ["ecl_pct"]], ["Severe-scenario loss (Rs cr)", summ["ecl_severe_cr"]],
             ["Stage 2+3 share", summ["stage23_share"]], ["HHI borrower", summ["hhi_borrower"]],
             ["HHI sector", summ["hhi_sector"]], ["Generated", datetime.now().strftime("%d %b %Y %H:%M")],
-        ], columns=["Metric", "Value"]).to_excel(xw, "Summary", index=False)
-        df[[c for c in cols if c in df.columns]].to_excel(xw, "Borrowers", index=False)
-        pd.DataFrame(limits).to_excel(xw, "Limits", index=False)
+        ], columns=["Metric", "Value"]).to_excel(xw, sheet_name="Summary", index=False)
+        df[[c for c in cols if c in df.columns]].to_excel(xw, sheet_name="Borrowers", index=False)
+        pd.DataFrame(limits).to_excel(xw, sheet_name="Limits", index=False)
         if watch is not None and len(watch):
-            watch.to_excel(xw, "Watch-list", index=False)
-        pd.DataFrame(list(assumptions.items()), columns=["Assumption", "Value"]).to_excel(xw, "Assumptions", index=False)
+            watch.to_excel(xw, sheet_name="Watch-list", index=False)
+        pd.DataFrame(list(assumptions.items()), columns=["Assumption", "Value"]).to_excel(xw, sheet_name="Assumptions", index=False)
         for sh in xw.sheets.values():
             sh.set_column(0, 25, 16)
     return buf.getvalue()
