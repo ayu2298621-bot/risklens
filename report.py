@@ -63,7 +63,9 @@ def pdf_pack(summ: dict, df: pd.DataFrame, limits: list[dict], watch: pd.DataFra
     if watch is not None and len(watch):
         el += [Spacer(1, 10), Paragraph("Watch-list", st["Heading2"])]
         for _, w in watch.iterrows():
-            el.append(Paragraph(f"<b>{w.get('name', '')}</b>: {w.get('note', '') or '-'}", st["BodyText"]))
+            dec = w.get("decision", "") or ""
+            el.append(Paragraph(f"<b>{w.get('name', '')}</b>{' - decision: ' + dec if dec else ''}. {w.get('note', '') or ''}"
+                                .replace("&", "&amp;"), st["BodyText"]))
     if briefing:
         el += [Spacer(1, 10), Paragraph("AI portfolio briefing (numbers checked against engine)", st["Heading2"])]
         for para in briefing.replace("**", "").split("\n"):

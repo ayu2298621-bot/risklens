@@ -228,6 +228,36 @@ def now_ist() -> str:
     return (_dt.datetime.utcnow() + _dt.timedelta(hours=5, minutes=30)).strftime("%d %b %Y, %H:%M IST")
 
 
+ACTIONS = ["Maintain", "Watch-list: monitor next results closely", "Watch-list: tighten covenants, quarterly review",
+           "Reduce limit, demand additional security, forensic review", "Exit / restructure; full lifetime provision"]
+
+
+def decision_box(sym, name, suggested):
+    """Record the credit decision where it is made (walkthrough step 6)."""
+    ss.setdefault("decisions", {})
+    on_list = sym in ss.watch
+    with st.container(border=True):
+        st.markdown("**Record your decision**" + (" · ⭐ on the watch-list" if on_list else ""))
+        d1, d2, d3 = st.columns([2.2, 2.6, 1.2], vertical_alignment="bottom")
+        cur = ss.decisions.get(sym, suggested)
+        dec = d1.selectbox("Action on this loan", ACTIONS, index=ACTIONS.index(cur) if cur in ACTIONS else 0, key=f"dec_{sym}",
+                           help=f"RiskLens suggests: {suggested}. You can override it; the committee pack records your choice.")
+        note = d2.text_input("Note for the committee (optional)", ss.watch.get(sym, ""), key=f"decnote_{sym}",
+                             placeholder="e.g. Ask for the restructuring plan before the next review")
+        if d3.button("Update watch-list" if on_list else "Add to watch-list", type="primary", use_container_width=True, key=f"decbtn_{sym}"):
+            ss.decisions[sym] = dec
+            ss.watch = {**ss.watch, sym: note}
+            ss[f"dec_msg_{sym}"] = (f"Saved: **{dec}** for {name}. The watch-list now has {len(ss.watch)} borrower{'' if len(ss.watch) == 1 else 's'} and goes "
+                                    "into the committee pack on Overview.")
+            st.rerun()
+        if ss.get(f"dec_msg_{sym}"):
+            m1, m2 = st.columns([5, 1.2])
+            m1.success(ss[f"dec_msg_{sym}"])
+            m2.page_link(PAGES["overview"], label="Committee pack", icon="📄")
+        elif dec != suggested:
+            st.caption(f"You are overriding the suggestion ({suggested}). Add a note saying why.")
+
+
 def keep_tick(label, store_key):
     """Checkbox whose value lives in a plain session key, so it survives tabs that are not drawn."""
     wk = f"w_{store_key}"
@@ -279,7 +309,7 @@ def page_overview():
     k1, k2, k3, k4, k5 = st.columns(5)
     k1.metric("Expected loss", f"₹{sm['ecl_cr']:,.0f} cr", f"{sm['ecl_pct']:.1%} of book", delta_color="off", delta_arrow="off", border=True, help=GLOSS["Expected loss"])
     k2.metric("Severe-case loss", f"₹{sm['ecl_severe_cr']:,.0f} cr",
-              f"+₹{sm['ecl_severe_cr'] - sm['ecl_cr']:,.0f} cr vs expected", delta_color="inverse", border=True, help=GLOSS["Severe scenario"])
+              f"₹{sm['ecl_severe_cr'] - sm['ecl_cr']:,.0f} cr more", delta_color="inverse", border=True, help=GLOSS["Severe scenario"])
     k3.metric("Loans on watch", f"{n_att} of {len(df)}", f"{sm['stage23_share']:.0%} of money lent", delta_color="off", delta_arrow="off",
               border=True, help=GLOSS["Stage / risk class"])
     k4.metric("Limits breached", f"{n_breach} of {len(lc)}", "within appetite" if not n_breach else "action needed",
@@ -362,13 +392,16 @@ def page_overview():
     if rows:
         open_borrower(reg.iloc[rows[0]]["symbol"])
 
-    with st.expander("⭐ Watch-list & review notes"):
+    with st.expander(f"⭐ Watch-list & review notes · {len(ss.watch)} borrower{'' if len(ss.watch) == 1 else 's'}", expanded=bool(ss.watch)):
+        st.caption("Add borrowers here, or with **Record your decision** on each borrower's page.")
         names = dict(zip(reg["name"], reg["symbol"]))
         picked = st.multiselect("Borrowers on the watch-list", list(names),
                                 default=[n for n, s in names.items() if s in ss.watch])
         new = {}
         for n in picked:
-            new[names[n]] = st.text_input(f"Note for {n}", ss.watch.get(names[n], ""), key=f"note_{names[n]}")
+            dec_ = ss.get("decisions", {}).get(names[n])
+            new[names[n]] = st.text_input(f"Note for {n}" + (f" · decision: {dec_}" if dec_ else ""), ss.watch.get(names[n], ""),
+                                          key=f"note_{names[n]}")
         ss.watch = new
 
     m1, m2 = st.columns(2)
@@ -413,7 +446,9 @@ def page_overview():
                 + (f" · not found: {', '.join(chk['unmatched'])}" if chk["unmatched"] else ""))
 
     st.markdown("### Download the committee pack")
-    watch_df = pd.DataFrame([{"symbol": s, "name": dict(zip(df["symbol"], df["name"])).get(s, s), "note": n} for s, n in ss.watch.items()])
+    watch_df = pd.DataFrame([{"symbol": s, "name": dict(zip(df["symbol"], df["name"])).get(s, s),
+                              "decision": ss.get("decisions", {}).get(s, dict(zip(df["symbol"], df["action"])).get(s, "")), "note": n}
+                             for s, n in ss.watch.items()])
     w_b = max(0, 100 - ss.w_a - ss.w_s)
     assumptions = {"Mode": md, "Scenario weights base/adverse/severe": f"{w_b}/{ss.w_a}/{ss.w_s}",
                    "Adverse": f"EBITDA {ss.a_e}%, +{ss.a_r}bp", "Severe": f"EBITDA {ss.s_e}%, +{ss.s_r}bp, collections -{ss.s_h}%",
@@ -494,6 +529,8 @@ def page_borrower():
               border=True, help=GLOSS["Loss given default"])
     k4.metric("Expected loss", f"₹{a['ecl'] / 1e7:,.1f} cr", f"severe case ₹{a['scenarios']['Severe']['ecl'] / 1e7:,.1f} cr",
               delta_color="off", delta_arrow="off", border=True, help=GLOSS["Expected loss"])
+
+    decision_box(sym, comp.name, a["action"])
 
     tabs = st.tabs(["📋 Summary", "📐 Ratios", "🧪 Forensic checks", "📉 Default models", "🌪 Stress test", "👥 Peers", "🤖 AI analyst"],
                    key="tab", bind="query-params")
