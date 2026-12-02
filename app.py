@@ -10,6 +10,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 import ai
+import classviews as CV
 import config as C
 import report
 from calibration import DD_BANDS, DEFAULT_RATE, RATING_ORDER
@@ -442,6 +443,8 @@ def page_borrower():
     tabs = st.tabs(["📋 Summary", "📐 Ratios", "🧪 Forensic checks", "📉 Default models", "🌪 Stress test", "👥 Peers", "🤖 AI analyst"])
 
     with tabs[0]:
+        CV.role_lens(a, comp)
+        st.divider()
         L, R = st.columns([1.3, 1])
         with L:
             st.markdown("#### Red flags")
@@ -470,9 +473,13 @@ def page_borrower():
             with st.expander("Add facts from the annual report"):
                 st.checkbox("Qualified/adverse audit opinion or auditor resigned", key=f"gov_a_{sym}")
                 st.checkbox("Borrower has defaulted / rated 'D'", key=f"gov_d_{sym}")
+                CV.facts_inputs(sym)
                 st.caption("Ticking these updates the score. Use the AI analyst tab to read the annual report for you.")
 
     with tabs[1]:
+        CV.liquidity_diagnostic(a)
+        CV.dupont(a)
+        st.markdown(f"#### All {len(REG)} ratios by family")
         rt = a["ratio_table"]
         years = list(rt.columns)
         fam = st.segmented_control("Ratio family", FAMILIES, default=FAMILIES[0])
@@ -483,7 +490,7 @@ def page_borrower():
             rows.append({"": {"green": "🟢", "amber": "🟡", "red": "🔴", "grey": "⚪"}[light(x.key, cur)], "Ratio": x.name,
                          **{f"FY{y}": fmt(rt.loc[x.key, y] if x.key in rt.index else float('nan'), x.fmt) for y in years},
                          "How it's calculated": x.formula, "Session": x.session})
-        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", height=36 * (len(rows) + 1) + 4)
         st.caption("🟢 healthy · 🟡 borderline · 🔴 weak, using thresholds from the course slides where given. Debt-service ratios use "
                    "recurring earnings (one-off gains removed).")
         st.download_button("Download all ratios (CSV)", rt.to_csv(), f"{sym}_ratios.csv")
@@ -532,10 +539,14 @@ def page_borrower():
         g4.metric("One-off items", fmt(r["one_off_share"], "pct"), "share of pre-tax profit", delta_color="off", delta_arrow="off", border=True,
                   help="Classification-shifting check (Sessions 1-2, 11-12)")
 
+        st.divider()
+        CV.forensic_extras(a, comp, sym)
+
     with tabs[3]:
         d = b["distress"]
         st.markdown(f"**{d['votes_n']} of 5 bankruptcy models say 'danger'**")
         rows = [["Altman " + d["altman_model"], fmt(d["altman"]), d["altman_zone"], "S7-8"],
+                ["Altman Z' (private-firm, book equity)", fmt(d.get("altman_zp")), d.get("altman_zp_zone", "n/a"), "S7-8"],
                 ["Ohlson O (2-year default probability)", fmt(d["ohlson_p"], "pct"), "above 50% = danger", "S9-10"],
                 ["Zmijewski (probability)", fmt(d["zmijewski_p"], "pct"), "above 50% = danger", "S11-12"],
                 ["Springate", fmt(d["springate"]), "below 0.862 = danger", "S11-12"],
@@ -662,11 +673,19 @@ def page_borrower():
         with n2:
             st.markdown("#### 📑 Read the annual report for me")
             pdf = st.file_uploader("Upload the annual report (PDF)", type="pdf", key=f"ar_{sym}")
+            rk = f"ar_res_{sym}"
             if pdf is not None and st.button("Extract audit & borrowing facts", disabled=not KEY):
                 with st.spinner("Reading the report (large PDFs take about a minute)…"):
                     text, n = ai.pdf_text(pdf)
                     res = ai.read_annual_report(text, KEY)
-                st.caption(f"Read {n} pages; only audit, borrowing, related-party and contingent-liability passages were sent to the AI.")
+                ss[rk] = {"res": res, "pages": n, "filled": CV.queue_ai_facts(sym, res)}
+                st.rerun()
+            if rk in ss:
+                res, n_f = ss[rk]["res"], ss[rk]["filled"]
+                st.caption(f"Read {ss[rk]['pages']} pages; only audit, borrowing, related-party and contingent-liability passages were sent to the AI.")
+                if n_f:
+                    st.success(f"Filled {n_f} figures into Summary → 'Add facts from the annual report'. They now drive the "
+                               "Coffee Day checks and Collateral Propensity Score in the Forensic tab. Check them against the PDF.")
                 st.json(res)
                 op = str(res.get("audit_opinion") or "").lower()
                 if any(w in op for w in ("qualified", "adverse", "disclaimer")) and "unmodified" not in op:
@@ -688,6 +707,112 @@ def page_borrower():
                 ans = f"AI is busy right now ({e})."
             ss[ck].append({"role": "assistant", "content": ans})
             st.rerun()
+
+
+# =============================================================================== PAGE: model lab
+def _stars(p):
+    return "***" if p < 0.01 else ("**" if p < 0.05 else ("*" if p < 0.10 else ""))
+
+
+def page_models():
+    import panel as P
+    st.title("Model lab: what drives a borrower's leverage?")
+    st.markdown(f"<div class='sub'>Sessions 15-20 · the Session 20 question: <i>identify what drives a company's Debt-to-Equity ratio "
+                f"so the bank can assess financing behaviour</i> · panel of every firm-year in the loan book</div>", unsafe_allow_html=True)
+    syms = tuple(ss.book.dropna()["symbol"].tolist())
+    with st.status(f"Loading statements for {len(syms)} borrowers…", expanded=False) as stt:
+        comps = {}
+        for s_ in syms:
+            try:
+                comps[s_] = c_fetch(s_)
+            except Exception:  # noqa: BLE001
+                pass
+        stt.update(label=f"Loaded {len(comps)} of {len(syms)} borrowers", state="complete")
+    df = P.build_panel(comps)
+
+    c1, c2 = st.columns([1, 2.4])
+    tgt = c1.selectbox("What we explain (dependent variable)", list(P.TARGETS), format_func=P.TARGETS.get)
+    xs = c2.multiselect("Possible drivers", list(P.DRIVERS), default=["roa", "tangibility", "size", "current_ratio", "icr_log"],
+                        format_func=lambda k: P.DRIVERS[k][0])
+    if not xs:
+        st.info("Pick at least one driver.")
+        return
+    res = P.run(df, tgt, xs)
+    if not res["ok"]:
+        st.warning(res["reason"])
+        return
+    lab = {k: P.DRIVERS[k][0] for k in xs} | {"const": "Constant"}
+
+    st.markdown(f"##### Step 1 · The panel: {res['n']} firm-years from {res['N']} borrowers, FY{res['years'][0]}-FY{res['years'][-1]}")
+    st.caption("Each borrower is observed over several years, so the same firm appears more than once: that's what makes it panel data "
+               "and why plain regression may mislead. Values are trimmed at the 5th/95th percentile so one odd year can't drive the result.")
+    with st.expander("See the data and how each driver is built"):
+        st.dataframe(pd.DataFrame([{"Driver": v[0], "Formula": v[1]} for k, v in P.DRIVERS.items() if k in xs]), hide_index=True, width="stretch")
+        st.dataframe(res["data"].round(3), hide_index=True, width="stretch")
+
+    st.markdown("##### Step 2 · Multicollinearity check (VIF)")
+    vf = res["vif"]
+    vrows = [{"Driver": lab[k], "VIF": f"{v:.2f}", "Reading": "🔴 severe (>10), drop one" if v > 10 else ("🟡 watch (5-10)" if v > 5 else "🟢 fine")}
+             for k, v in vf.items()]
+    cA, cB = st.columns([1.2, 1])
+    cA.dataframe(pd.DataFrame(vrows), hide_index=True, width="stretch")
+    cB.info("VIF asks whether two drivers are 'giving the same signal' (Session 15-16). Putting Debt/Equity and another leverage "
+            "ratio in one model is the classic mistake. Above 10 is a problem.")
+
+    st.markdown("##### Step 3 · Three ways to estimate it")
+    rows = []
+    for k in xs:
+        row = {"Driver": lab[k]}
+        for name, t in [("Pooled OLS", res["pooled"]), ("Fixed effects", res["fe"]), ("Random effects", res["re"])]:
+            row[name] = f"{t.loc[k, 'coef']:+.3f}{_stars(t.loc[k, 'p'])}  (p={t.loc[k, 'p']:.2f})"
+        rows.append(row)
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    st.caption("*** p<1% · ** p<5% · * p<10%. Pooled OLS treats all firms as clones; Fixed effects lets each firm keep its own 'DNA' "
+               "(SAIL vs JSW); Random effects treats firm differences as random draws. "
+               f"Pooled R² {res['r2_pooled']:.2f} · within R² (FE) {res['r2_within']:.2f}.")
+
+    st.markdown("##### Step 4 · Which model should we trust? (Sessions 17-19)")
+    F, pF, d1, d2 = res["tests"]["F"]
+    LM, pLM = res["tests"]["LM"]
+    H, pH, k_ = res["tests"]["Hausman"]
+    trows = [
+        ["F-test", "Does each company have its own personality?", "Pooled OLS vs Fixed effects", f"F({d1},{d2}) = {F:.2f}", f"{pF:.3f}",
+         "Firms differ → FE beats pooled" if pF < 0.05 else "No firm effects → pooled is fine"],
+        ["Breusch-Pagan LM", "Is there a hidden backstory behind each firm?", "Pooled OLS vs Random effects", f"χ²(1) = {LM:.2f}", f"{pLM:.3f}",
+         "Panel structure exists → RE beats pooled" if pLM < 0.05 else "No random effects → pooled is fine"],
+        ["Hausman", "Are firm differences correlated with the drivers?", "Fixed vs Random effects", f"χ²({k_}) = {H:.2f}", f"{pH:.3f}",
+         "Correlated → RE is biased, use FE" if pH < 0.05 else "Not correlated → RE is consistent and more efficient"],
+    ]
+    st.dataframe(pd.DataFrame(trows, columns=["Test", "Question (from the slides)", "Compares", "Statistic", "p-value", "Decision at 5%"]),
+                 hide_index=True, width="stretch")
+
+    fin = res["final"]
+    ch = res["chosen"]
+    sig = [(k, ch.loc[k, "coef"]) for k in xs if ch.loc[k, "p"] < 0.10]
+    if sig:
+        parts = [f"higher **{lab[k].lower()}** goes with {'more' if c_ > 0 else 'less'} debt" for k, c_ in sig]
+        story = "; ".join(parts)
+    else:
+        story = "none of the chosen drivers is statistically significant, so leverage here is mostly firm-specific"
+    st.success(f"**Final model: {fin}.** In this loan book, {story}.")
+
+    st.markdown("##### Step 5 · Use it: who borrows more than their fundamentals justify?")
+    pooled = res["re"] if fin == "Random Effects" else res["pooled"]
+    dd = res["data"]
+    last = dd.sort_values("year").groupby("firm").tail(1).copy()
+    last["Predicted"] = pooled.loc["const", "coef"] + sum(pooled.loc[k, "coef"] * last[k] for k in xs)
+    last["Predicted"] = last["Predicted"].clip(lower=0)
+    last["Actual"] = last[tgt]
+    last["Gap"] = last["Actual"] - last["Predicted"]
+    last = last.sort_values("Gap", ascending=False)
+    fmt_k = "pct" if tgt == "debt_assets" else "x"
+    show = pd.DataFrame({"Borrower": last["firm"], "Year": "FY" + last["year"].astype(str),
+                         "Actual": [fmt(v, fmt_k) for v in last["Actual"]], "Justified by fundamentals": [fmt(v, fmt_k) for v in last["Predicted"]],
+                         "Gap": [("🔴 " if g > 0.1 else ("🟢 " if g < -0.1 else "⚪ ")) + (f"{g * 100:+.0f} pts" if tgt == "debt_assets" else f"{g:+.2f}x")
+                                 for g in last["Gap"]]})
+    st.dataframe(show, hide_index=True, width="stretch", height=36 * (len(show) + 1) + 4)
+    st.caption(f"'Justified' uses the {'random-effects' if fin == 'Random Effects' else 'pooled'} model (fixed effects can't predict a 'typical' firm), i.e. what a typical borrower with these ratios would carry. A large positive gap means the "
+               "borrower carries more debt than its profitability, assets and coverage support: a candidate for tighter limits.")
 
 
 # =============================================================================== PAGE: settings
@@ -760,6 +885,30 @@ def page_method():
 professor's signals) → **bankruptcy models** (Altman, Ohlson, Zmijewski, Springate, Fulmer, KZ) → **default probability** ×
 **integrity multiplier** → × **loss if default** (realisable values) × **amount lent** = **expected loss** → status → action.
 """)
+    st.markdown("#### Where each class session shows up")
+    cov = [
+        ["1-2", "Role table (numbers that matter), DuPont & modified DuPont, core vs one-off profit, red-flag table, EPS growth",
+         "Borrower → Summary (role cards), Ratios (DuPont), Red flags"],
+        ["3-4", "Current, quick, cash ratios, DIR, working-capital days, CCE (CFO/EBITDA), FCF, burn rate & runway, debt & equity ratios",
+         "Borrower → Ratios (Liquidity, Solvency)"],
+        ["5-6", "7-step liquidity diagnostic, TACR (realisable weights), DSCR, LLCR, interest coverage, debt sizing",
+         "Borrower → Ratios (7-step table), Covenants, Loss if default"],
+        ["7-8", "Sloan, balance-sheet & cash-flow accruals, Beneish M, Montier C, Piotroski F, Altman Z/Z'/Z'', fraud triangle, "
+                "advance-to-revenue, purchase-to-inventory (Coffee Day)", "Borrower → Forensic checks, Default models"],
+        ["9-10", "Ohlson O (probability), FFO/TL, Benford's law, forensic scores for analysts",
+         "Borrower → Default models, Forensic checks; base default probability"],
+        ["11-12", "Zmijewski, Springate, Fulmer, KZ; IGR & SGR; market ratios (P/E, PEG, PEGY); Behavioural Velocity, Peer Group "
+                  "Anomaly Index, Liquidity-to-Profitability, Collateral Propensity Score; real earnings management",
+         "Default models, Ratios (Growth, Market), Forensic checks, Peers"],
+        ["15-16", "P/OCF; multicollinearity & VIF; regression discontinuity / difference-in-differences (policy effects)",
+         "Ratios (Market), Model lab (VIF)"],
+        ["17-19", "Pooled OLS, fixed effects, random effects; F-test, Breusch-Pagan LM, Hausman", "Model lab"],
+        ["20", "Model development: what drives a firm's Debt-to-Equity", "Model lab (leverage drivers, over-borrowers)"],
+    ]
+    st.markdown("| Session | What was taught | Where in RiskLens |\n|---|---|---|\n" +
+                "\n".join(f"| {a_} | {b_} | {c_} |" for a_, b_, c_ in cov))
+    st.caption("RDD and difference-in-differences need a policy event and a control group, so they are discussed in the report rather than "
+               "run on a single loan book.")
     c1, c2 = st.columns(2)
     with c1:
         st.markdown("#### What each status means")
@@ -792,6 +941,7 @@ PAGES = {
     "overview": st.Page(page_overview, title="Overview", icon="📊", default=True),
     "borrower": st.Page(page_borrower, title="Borrower", icon="🔍", url_path="borrower"),
     "settings": st.Page(page_settings, title="Loan book & settings", icon="⚙️", url_path="settings"),
+    "models": st.Page(page_models, title="Model lab", icon="🧮", url_path="models"),
     "method": st.Page(page_method, title="How it works", icon="📘", url_path="method"),
 }
 st.navigation(list(PAGES.values()), position="top").run()

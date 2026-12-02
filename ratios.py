@@ -42,7 +42,7 @@ REG = [
     R("current_ratio", "Current ratio", "Liquidity", "Current assets / Current liabilities", "S3-6", "x", 1.5, 1.0),
     R("quick_ratio", "Quick ratio", "Liquidity", "(CA - Inventory) / CL", "S3-6", "x", 1.0, 0.6),
     R("cash_ratio", "Cash ratio", "Liquidity", "Cash & equivalents / CL", "S3-6", "x", 0.5, 0.1),
-    R("weighted_cr", "Weighted current ratio", "Liquidity", "(Cash x100% + Receivables x80% + Inventory x40%) / CL", "S5-6", "x", 1.2, 0.8),
+    R("weighted_cr", "Time-adjusted current ratio (TACR)", "Liquidity", "(Cash x100% + Receivables x80% + Inventory x40%) / CL", "S5-6", "x", 1.2, 0.8),
     R("dir_days", "Defensive interval (days)", "Liquidity", "(Cash + Receivables) / daily cash expenses", "S3-6", "days", 120, 45),
     R("ocf_ratio", "Operating cash flow ratio", "Liquidity", "CFO / CL", "S3-6", "x", 0.4, 0.15),
     R("cce", "Cash conversion efficiency", "Liquidity", "CFO / EBITDA", "S3-4", "pct", 0.8, 0.4),
@@ -51,14 +51,18 @@ REG = [
     R("dio", "Inventory days (DIO)", "Liquidity", "Inventory / COGS x 365", "S1-2", "days", 60, 150),
     R("dpo", "Payable days (DPO)", "Liquidity", "Payables / COGS x 365", "S1-2", "days", None, None),
     R("ccc", "Cash conversion cycle", "Liquidity", "DSO + DIO - DPO", "S1-2", "days", 45, 120),
+    R("fcf_margin", "Free cash flow margin", "Liquidity", "(CFO - Capex) / Revenue", "S3-4", "pct", 0.05, 0.0),
+    R("burn_rate", "Cash burn per month (if burning)", "Liquidity", "-(CFO - Capex) / 12, Rs cr", "S3-4", "cr", None, None),
     R("runway_months", "Cash runway (if burning cash)", "Liquidity", "Cash / monthly cash burn (CFO+capex<0)", "S3-4", "months", 24, 6),
     # ---- Solvency & debt service (Sessions 5-8)
     R("debt_equity", "Debt / Equity", "Solvency", "Total debt / Equity", "S5-8", "x", 1.0, 2.5),
     R("debt_ebitda", "Debt / EBITDA (recurring)", "Solvency", "Total debt / recurring EBITDA", "S5-8", "x", 2.5, 5.0),
+    R("debt_ratio", "Debt ratio", "Solvency", "Total liabilities / Total assets", "S3-4", "x", 0.5, 0.8),
     R("debt_assets", "Debt / Assets", "Solvency", "Total debt / Total assets", "S5-6", "pct", 0.3, 0.6),
     R("equity_ratio", "Equity ratio", "Solvency", "Equity / Total assets", "S3-4", "pct", 0.4, 0.15),
     R("icr", "Interest coverage", "Solvency", "Recurring EBIT / Interest", "S5-6", "x", 3.0, 1.5),
     R("dscr", "DSCR (proxy)", "Solvency", "(Recurring EBITDA - tax) / (Interest + current debt)", "S5-6", "x", 1.5, 1.0),
+    R("llcr", "LLCR (5-year proxy)", "Solvency", "PV of CFO over 5 yrs at cost of debt / Total debt", "S5-6", "x", 1.3, 1.0),
     R("ffo_tl", "FFO / Total liabilities", "Solvency", "(PAT + D&A - gain on sale) / TL", "S9-10", "pct", 0.25, 0.05),
     R("toe_spread", "Trading on equity (ROE - ROA)", "Solvency", "ROE - ROA", "S5-6", "pct", None, None),
     # ---- Profitability & returns (Sessions 1-2, 7-8)
@@ -83,12 +87,20 @@ REG = [
     R("one_off_share", "One-time items / PBT", "Earnings quality", "Unusual items / PBT", "S1-2", "pct", 0.05, 0.25),
     # ---- Growth sustainability (Sessions 11-12)
     R("revenue_growth", "Revenue growth", "Growth", "Sales_t / Sales_t-1 - 1", "S11-12", "pct", None, None),
+    R("eps_growth", "EPS growth", "Growth", "EPS_t / EPS_t-1 - 1", "S1-2", "pct", None, None),
+    R("retention", "Retention ratio", "Growth", "1 - Dividend payout", "S11-12", "pct", None, None),
     R("igr", "Internal growth rate", "Growth", "ROA x (1 - payout)", "S11-12", "pct", None, None),
     R("sgr", "Sustainable growth rate", "Growth", "ROE x (1 - payout)", "S11-12", "pct", None, None),
     R("growth_gap", "Growth above SGR", "Growth", "Revenue growth - SGR", "S11-12", "pct", 0.0, 0.15),
+ 
+    R("pe", "Price / Earnings (P/E)", "Market", "Market cap / PAT (FY-end price)", "S11-12", "x", None, None),
+    R("peg", "PEG ratio", "Market", "P/E / EPS growth (%)", "S11-12", "x", 1.0, 2.0),
+    R("pegy", "PEGY ratio", "Market", "P/E / (EPS growth % + dividend yield %)", "S11-12", "x", 1.0, 2.0),
+    R("p_ocf", "Price / Operating cash flow", "Market", "Market cap / CFO", "S15-16", "x", 10, 25),
+    R("div_yield", "Dividend yield", "Market", "Dividends / Market cap", "S11-12", "pct", None, None),
 ]
 REG_BY_KEY = {r.key: r for r in REG}
-FAMILIES = ["Liquidity", "Solvency", "Profitability", "Earnings quality", "Growth"]
+FAMILIES = ["Liquidity", "Solvency", "Profitability", "Earnings quality", "Growth", "Market"]
 
 
 def light(key: str, v) -> str:
@@ -127,6 +139,8 @@ def year_ratios(c: Company, y: int) -> dict:
     o["ccc"] = o["dso"] + o["dio"] - o["dpo"] if ok(o["dso"], o["dio"], o["dpo"]) else NAN
     fcf = a.cfo - a.capex
     o["fcf"] = fcf
+    o["fcf_margin"] = div(fcf, rev)
+    o["burn_rate"] = -fcf / 12 / 1e7 if ok(fcf) and fcf < 0 else NAN
     o["runway_months"] = div(a.cash, -fcf / 12) if ok(fcf) and fcf < 0 else NAN
     # Solvency
     eq, debt = a.equity, a.debt
@@ -134,6 +148,11 @@ def year_ratios(c: Company, y: int) -> dict:
     o["neg_equity"] = bool(ok(eq) and eq < 0)
     o["debt_ebitda"] = div(debt, a.ebitda_norm) if a.ebitda_norm > 0 else (99.0 if debt > 0 else NAN)
     o["debt_assets"] = div(debt, a.ta)
+    o["debt_ratio"] = div(a.tl, a.ta)
+    kd = div(a.interest, debt)
+    kd = kd if ok(kd) and 0.04 <= kd <= 0.20 else C.LLCR_RATE
+    annuity = (1 - (1 + kd) ** -C.LLCR_YEARS) / kd
+    o["llcr"] = div(a.cfo * annuity, debt) if debt > 0 and ok(a.cfo) else NAN
     o["equity_ratio"] = div(eq, a.ta)
     o["icr"] = div(a.ebit_core, a.interest) if a.interest > 0 else (99.0 if a.ebit_core > 0 else NAN)
     tax_paid = max(a.tax, 0) if ok(a.tax) else 0
@@ -179,6 +198,23 @@ def year_ratios(c: Company, y: int) -> dict:
     payout = div(a.dividends, a.pat) if a.pat > 0 else NAN
     payout = min(max(payout, 0), 1) if ok(payout) else NAN
     o["payout"] = payout
+    o["retention"] = 1 - payout if ok(payout) else NAN
+    eps, eps_p = div(a.pat, a.shares), div(g("pat"), g("shares"))
+    o["eps"] = eps
+    o["eps_growth"] = div(eps, eps_p) - 1 if ok(eps, eps_p) and eps_p > 0 else NAN
+    # Market ratios (Sessions 11-12, 15-16): FY-end price for past years, live price for the latest
+    px = c.market.get("fy_end_price", {}).get(int(y), NAN)
+    if not ok(px) and int(y) == int(max(f.index)):
+        px = c.market.get("price", NAN)
+    mcap = px * a.shares if ok(px, a.shares) else NAN
+    o["market_cap"] = mcap
+    o["pe"] = div(mcap, a.pat) if ok(a.pat) and a.pat > 0 else NAN
+    gpct = o["eps_growth"] * 100 if ok(o["eps_growth"]) else NAN
+    o["div_yield"] = div(a.dividends, mcap) if ok(a.dividends) else NAN
+    o["peg"] = div(o["pe"], gpct) if ok(gpct) and gpct > 0 else NAN
+    yld = o["div_yield"] * 100 if ok(o["div_yield"]) else 0.0
+    o["pegy"] = div(o["pe"], gpct + yld) if ok(gpct) and gpct + yld > 0 else NAN
+    o["p_ocf"] = div(mcap, a.cfo) if ok(a.cfo) and a.cfo > 0 else NAN
     o["igr"] = o["roa"] * (1 - payout) if ok(o["roa"], payout) else NAN
     o["sgr"] = o["roe"] * (1 - payout) if ok(o["roe"], payout) else NAN
     o["growth_gap"] = o["revenue_growth"] - o["sgr"] if ok(o["revenue_growth"], o["sgr"]) else NAN

@@ -77,3 +77,7 @@ KNOWN_NAMES = {
     "OLAELEC.NS": ("Ola Electric Mobility Limited", "Consumer Cyclical", "Auto Manufacturers"),
     "IDEA.NS": ("Vodafone Idea Limited", "Communication Services", "Telecom Services"),
 }
+
+# LLCR proxy (Session 5-6): discount CFO over this many years at the borrower cost of debt (fallback rate)
+LLCR_YEARS = 5
+LLCR_RATE = 0.09

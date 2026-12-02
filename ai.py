@@ -203,11 +203,14 @@ AR_SYSTEM = """You extract facts from an Indian company's annual report text for
 Quote figures exactly as written; if something is not in the text, return null. Never guess. Return JSON."""
 AR_KEYS = ["auditor_name", "audit_opinion (unmodified/qualified/adverse/disclaimer)", "emphasis_of_matter",
            "key_audit_matters (list)", "caro_adverse_remarks (list)", "going_concern_doubt (true/false)",
-           "secured_borrowings", "unsecured_borrowings", "related_party_transactions_summary",
+           "secured_borrowings_current_year_cr (number)", "secured_borrowings_previous_year_cr (number)",
+           "unsecured_borrowings_current_year_cr (number)", "unsecured_borrowings_previous_year_cr (number)",
+           "advances_and_loans_to_related_parties_cr (number)", "purchases_of_materials_and_stock_in_trade_cr (number)",
+           "related_party_transactions_summary",
            "contingent_liabilities", "pledged_promoter_shares", "auditor_change_or_resignation"]
 AR_PATTERNS = ["independent auditor", "basis for opinion", "key audit matter", "emphasis of matter", "going concern",
                "companies (auditor's report) order", "caro", "secured", "unsecured", "borrowings",
-               "related party", "contingent liabilit", "pledge", "qualified opinion", "adverse opinion"]
+               "related party", "contingent liabilit", "purchases of stock", "cost of materials consumed", "pledge", "qualified opinion", "adverse opinion"]
 
 
 def pdf_text(file) -> tuple[str, int]:
