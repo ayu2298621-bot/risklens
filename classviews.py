@@ -10,6 +10,7 @@ import streamlit as st
 from ratios import light
 
 DOT = {"green": "🟢", "amber": "🟡", "red": "🔴", "grey": "⚪"}
+WORD = {"green": "Healthy", "amber": "Borderline", "red": "Weak", "grey": "No rule"}
 COL = {"green": "#0aac23", "amber": "#fbb315", "red": "#dc3c3d", "grey": "#b8b8b8"}
 
 
@@ -72,7 +73,8 @@ def role_lens(a: dict, comp) -> None:
             col.markdown(
                 f"<div style='border:{'2px solid #257de0' if me else '1px solid #e2e8f0'};border-top:4px solid {COL[lt]};"
                 f"border-radius:8px;padding:8px 10px;margin-bottom:10px;background:{'#eff6ff' if me else '#fff'};min-height:118px'>"
-                f"<div style='font-weight:600'>{DOT[lt]} {role}{' · this app' if me else ''}</div>"
+                f"<div style='font-weight:600;display:flex;justify-content:space-between'><span>{DOT[lt]} {role}{' · this app' if me else ''}</span>"
+                f"<span style='font-size:0.75em;font-weight:500;color:#475569'>{WORD[lt]}</span></div>"
                 f"<div style='font-size:0.78em;color:#64748b;margin-bottom:4px'>{q}</div>{body}</div>",
                 unsafe_allow_html=True)
     st.caption("Market Analyst's real number is the earnings surprise, which needs analyst forecasts that free data doesn't have, "
@@ -98,7 +100,7 @@ def liquidity_diagnostic(a: dict) -> None:
     for i, (name, q, key, k) in enumerate(STEPS, 1):
         lt = light(key, r.get(key))
         lts.append(lt)
-        rows.append({"Step": i, "Ratio": name, "Question it answers": q, "Value": f(r.get(key), k), "Signal": f"{DOT[lt]} {lt.title()}"})
+        rows.append({"Step": i, "Ratio": name, "Question it answers": q, "Value": f(r.get(key), k), "Signal": f"{DOT[lt]} {WORD[lt]}"})
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     paper = lts[0] in ("green", "amber")
     cash_red = sum(1 for x in (lts[2], lts[3], lts[4]) if x == "red")
@@ -174,12 +176,16 @@ def queue_ai_facts(sym: str, res: dict) -> int:
 
 
 def facts_inputs(sym: str) -> None:
-    for k, v in st.session_state.pop(f"arf_pending_{sym}", {}).items():
-        st.session_state[f"arf_{k}_{sym}"] = v
-    st.caption("Figures that only the annual report has. Type them in, or let the AI analyst tab read the PDF and fill them.")
+    ss = st.session_state
+    for k, v in ss.pop(f"arf_pending_{sym}", {}).items():
+        ss[f"arf_{k}_{sym}"] = v
+        ss.pop(f"w_arf_{k}_{sym}", None)
+    st.caption("Only the annual report has these. Type them in, or let the AI analyst tab read the PDF and fill them in.")
     c1, c2 = st.columns(2)
     for i, (k, lab) in enumerate(FACTS):
-        (c1 if i % 2 == 0 else c2).number_input(lab, min_value=0.0, value=None, step=10.0, key=f"arf_{k}_{sym}", placeholder="not entered")
+        store, wk = f"arf_{k}_{sym}", f"w_arf_{k}_{sym}"
+        (c1 if i % 2 == 0 else c2).number_input(lab, min_value=0.0, value=ss.get(store), step=10.0, key=wk, placeholder="not entered",
+                                                on_change=lambda s_=store, w_=wk: ss.__setitem__(s_, ss[w_]))
 
 
 def facts(sym: str) -> dict:
@@ -193,6 +199,10 @@ def forensic_extras(a: dict, comp, sym: str) -> None:
     fx = facts(sym)
     rev_cr = row.revenue / 1e7 if ok(row.revenue) else float("nan")
     st.markdown("#### Coffee Day checks and Collateral Propensity Score (Sessions 7-8, 11-12)")
+    n_in = sum(1 for v in fx.values() if ok(v))
+    with st.expander(f"Annual-report figures · {n_in} of {len(FACTS)} entered", expanded=n_in == 0):
+        facts_inputs(sym)
+    fx = facts(sym)
     rows = []
     # Advance-to-revenue
     if ok(fx["rp_adv"]) and ok(rev_cr) and rev_cr > 0:

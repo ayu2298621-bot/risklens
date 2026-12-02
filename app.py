@@ -36,7 +36,7 @@ h1,h2,h3{letter-spacing:-.01em}
 .ext{background:#f1edfd;color:#5236b8}
 .guide{background:#f6f9fe;border:1px solid #d7e6fb;border-radius:12px;padding:12px 16px;margin:4px 0 14px}
 .guide b{color:#1757ac}
-.att{border:1px solid #ececec;border-left:6px solid;border-radius:10px;padding:12px 14px;background:#fff;min-height:170px}
+.att{border:1px solid #ececec;border-left:6px solid;border-radius:10px;padding:12px 14px;background:#fff;min-height:205px}
 .att .n{font-weight:700;font-size:1.02rem}
 .att .m{color:#555;font-size:.86rem;margin:4px 0}
 .att .a{font-weight:600;font-size:.88rem;margin-top:6px}
@@ -134,7 +134,7 @@ def c_search(q):
 def c_book(book: tuple, mode_: str, sk: tuple):
     scen = {k: dict(zip(["weight", "ebitda_shock", "rate_shock", "collection_haircut"], v)) for k, v in sk}
     df, failed = run_book(list(book), workers=3, mode=mode_, scenarios=scen, fetcher=c_fetch)
-    return df.drop(columns=["_company"], errors="ignore"), failed
+    return df.drop(columns=["_company"], errors="ignore"), failed, now_ist()
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -153,10 +153,15 @@ KEY = ai.get_key()
 with st.sidebar:
     st.markdown("## 🛡️ RiskLens")
     st.caption("Credit-loss monitor for a bank's **risk manager**. One question: *How much can we lose?*")
-    st.toggle("Beyond-syllabus extensions", key="ext",
-              help="OFF = only FSAFA course models. ON = adds calibrated default probability & implied rating, "
-                   "market-based Merton model, RBI-style ECL stages, concentration index and AI news scan.")
+    st.toggle("Add beyond-syllabus models", key="ext",
+              help="Off: only models taught in FSAFA. On: adds a calibrated default probability and implied rating, the "
+                   "Merton market model, RBI-style ECL stages, a concentration index and the AI news scan.")
     st.markdown(chip("Syllabus + extensions", "ext") if ss.ext else chip("Syllabus only"), unsafe_allow_html=True)
+    st.caption("Changes default probabilities, statuses and expected loss on every page.")
+    if not ss.guide:
+        if st.button("Show the how-to guide", use_container_width=True, help="Brings the 4-step guide back to the top of Overview"):
+            ss.guide = True
+            st.toast("The how-to guide is back at the top of Overview.")
     st.divider()
     st.markdown("**Quick glossary**")
     for k in ["Expected loss", "Default probability", "Integrity multiplier", "Loss given default", "Stage / risk class"]:
@@ -206,6 +211,30 @@ def plot_style(fig, h=320):
     return fig
 
 
+def plain_err(e) -> str:
+    """Turn a data-source exception into words a risk manager can act on (H9)."""
+    t = str(e)
+    if any(k in t for k in ("401", "429", "Crumb", "Too Many", "rate")):
+        return "Yahoo Finance is limiting requests right now"
+    if any(k in t.lower() for k in ("not found", "404", "no data", "no financial", "delisted", "empty")):
+        return "no statements found for this symbol"
+    if "timed out" in t.lower() or "timeout" in t.lower():
+        return "the data source took too long to answer"
+    return "the data source didn't answer"
+
+
+def now_ist() -> str:
+    import datetime as _dt
+    return (_dt.datetime.utcnow() + _dt.timedelta(hours=5, minutes=30)).strftime("%d %b %Y, %H:%M IST")
+
+
+def keep_tick(label, store_key):
+    """Checkbox whose value lives in a plain session key, so it survives tabs that are not drawn."""
+    wk = f"w_{store_key}"
+    st.checkbox(label, value=ss.get(store_key, False), key=wk,
+                on_change=lambda: ss.__setitem__(store_key, ss[wk]))
+
+
 def open_borrower(sym):
     ss["sel_sym"] = sym
     st.switch_page(PAGES["borrower"])
@@ -227,11 +256,20 @@ def page_overview():
             st.rerun()
 
     with st.status("Scoring every borrower on live data…", expanded=False) as stt:
-        df, failed = c_book(book_tuple(), md, scen_key())
-        stt.update(label=f"Scored {len(df)} borrowers on live data", state="complete")
+        df, failed, asof = c_book(book_tuple(), md, scen_key())
+        stt.update(label=f"Scored {len(df)} of {len(df) + len(failed)} borrowers on live data · as of {asof}", state="complete")
+    ss["last_failed"] = {k: plain_err(v) for k, v in failed.items()}
     if failed:
-        st.warning("Could not score: " + ", ".join(f"{k} ({v})" for k, v in failed.items()) + ". Check the symbol in Loan book & settings.")
+        w1, w2, w3 = st.columns([6, 1.3, 1.7])
+        w1.warning(f"Couldn't load {len(failed)} borrower(s): " + "; ".join(f"**{k}**: {v}" for k, v in ss["last_failed"].items())
+                   + ". They are left out of every number below.")
+        if w2.button("Try again", use_container_width=True):
+            c_book.clear()
+            st.rerun()
+        w3.page_link(PAGES["settings"], label="Fix symbols", icon="⚙️")
     if df.empty:
+        st.info("No borrower could be scored, so there is nothing to show yet. Check the symbols in Loan book & settings, "
+                "or try again in a minute if Yahoo Finance is limiting requests.")
         st.stop()
     sm = summary(df)
     lc = limit_check(sm, limits())
@@ -280,13 +318,15 @@ def page_overview():
     with c1:
         st.markdown("### Where would the loss come from?")
         t10 = top.head(10).iloc[::-1]
-        fig = go.Figure(go.Bar(x=t10["ecl_cr"], y=t10["name"].str.slice(0, 30), orientation="h",
+        fig = go.Figure(go.Bar(x=t10["ecl_cr"], y=t10["name"].str.replace(" Limited", "", regex=False), orientation="h",
                                marker_color=[STAGE_COL[s] for s in t10["stage"]],
                                text=[f"₹{v:,.0f} cr" for v in t10["ecl_cr"]], textposition="outside", cliponaxis=False,
                                hovertemplate="%{y}<br>Expected loss ₹%{x:,.1f} cr<extra></extra>"))
         fig.update_xaxes(title="Expected loss (₹ crore)", range=[0, float(t10["ecl_cr"].max()) * 1.25])
+        fig.update_yaxes(automargin=True)
         st.plotly_chart(plot_style(fig, 380), width="stretch")
-        st.caption("Colour = status: 🟢 performing · 🟡 watch · 🔴 impaired")
+        st.caption(f"Top {len(t10)} of {len(top)} borrowers by expected loss. Colour = status: 🟢 performing · 🟡 watch · 🔴 impaired. "
+                   "Every borrower is in the register below.")
     with c2:
         st.markdown("### Are we within our risk limits?")
         for x in lc:
@@ -303,7 +343,7 @@ def page_overview():
                        "(above 2,500 = highly concentrated) — extension")
 
     st.markdown("### Borrower register")
-    st.caption("👆 Click a row to open that borrower's full analysis.")
+    st.caption(f"All {len(top)} borrowers, largest expected loss first. 👆 Click a row to open that borrower's full analysis.")
     reg = top.copy()
     reg["Status"] = [f"{STAGE_ICON[s]} {STAGE_TXT[md][s].split(' · ')[1]}" for s in reg["stage"]]
     reg["Trend"] = [("⬇ worse" if ok(p) and s > p else ("⬆ better" if ok(p) and s < p else "– same")) for s, p in zip(reg["stage"], reg["prev_stage"])]
@@ -312,6 +352,7 @@ def page_overview():
                          "Lent (₹ cr)": reg["ead_cr"], "Default risk": reg["ia_pd"] * 100, "Loss if default": reg["lgd"] * 100,
                          "Expected loss (₹ cr)": reg["ecl_cr"], "Suggested action": reg["action"]})
     sel = st.dataframe(view, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="reg_sel",
+                       height=min(36 * (len(view) + 1) + 4, 640),
                        column_config={"Default risk": st.column_config.NumberColumn(format="%.2f%%", help=GLOSS["Default probability"]),
                                       "Loss if default": st.column_config.NumberColumn(format="%.0f%%", help=GLOSS["Loss given default"]),
                                       "Expected loss (₹ cr)": st.column_config.ProgressColumn(format="₹%.1f", min_value=0,
@@ -340,11 +381,11 @@ def page_overview():
             mg.columns = [f"now {lbl.get(c, c)}" for c in mg.columns]
             st.dataframe(mg, width="stretch")
         if sm["downgrades"]:
-            st.error("Got worse this year: " + ", ".join(sm["downgrades"]))
+            st.warning("Got worse this year: " + ", ".join(sm["downgrades"]))
         else:
             st.success("No borrower moved to a worse status this year.")
     with m2:
-        st.markdown("### AI briefing for the committee")
+        st.markdown("### Briefing for the committee")
         pctx = {"mode": md, "book_exposure_cr": round(sm["ead_cr"], 1), "expected_loss_cr": round(sm["ecl_cr"], 1),
                 "expected_loss_pct_of_book": round(sm["ecl_pct"], 4), "severe_loss_cr": round(sm["ecl_severe_cr"], 1),
                 "stage_counts": {str(k): int(v) for k, v in sm["stage_count"].items()}, "stage23_share": round(sm["stage23_share"], 4),
@@ -355,14 +396,14 @@ def page_overview():
                                "loss_given_default": round(r["lgd"], 3), "expected_loss_cr": round(r["ecl_cr"], 1),
                                "severe_loss_cr": round(r["ecl_severe_cr"], 1), "action": r["action"], "main_reason": r["reason"]}
                               for _, r in top.iterrows()]}
-        if st.button("✨ Write the briefing", type="primary", disabled=not KEY):
+        if st.button("✨ Draft it with AI", type="primary", disabled=not KEY):
             try:
                 with st.spinner("Reading the whole book…"):
                     ss["pbrief"] = ai.portfolio_note(pctx, KEY)
-            except Exception as e:  # noqa: BLE001
-                st.error(f"AI is busy right now ({e}). Try again in a minute.")
+            except Exception:  # noqa: BLE001
+                st.warning("The AI service didn't answer (it is often busy for a minute). Press the button again to retry.")
         if not KEY:
-            st.caption("Add a Gemini key in the app's secrets to enable AI.")
+            st.caption("AI is switched off because no Gemini key is set. Add GEMINI_API_KEY in the app's Secrets to turn it on.")
         if ss.get("pbrief"):
             with st.container(border=True):
                 st.markdown(ss["pbrief"])
@@ -379,9 +420,11 @@ def page_overview():
                    "Realisable weights": "Cash 100% / Debtors 80% / Stock 40% / PPE 50%",
                    "Integrity uplifts": "; ".join(f"{v[1]} +{v[0]}" for v in C.INTEGRITY_UPLIFTS.values())}
     e1, e2, e3 = st.columns(3)
-    e1.download_button("📊 Excel pack", report.excel_pack(df, sm, lc, watch_df, assumptions), "RiskLens_pack.xlsx", use_container_width=True)
-    e2.download_button("📄 PDF pack", report.pdf_pack(sm, df, lc, watch_df, ss.get("pbrief"), md), "RiskLens_pack.pdf", use_container_width=True)
+    e1.download_button("📊 Excel (all tables)", report.excel_pack(df, sm, lc, watch_df, assumptions), "RiskLens_pack.xlsx", use_container_width=True)
+    e2.download_button("📄 PDF (for the meeting)", report.pdf_pack(sm, df, lc, watch_df, ss.get("pbrief"), md), "RiskLens_pack.pdf", use_container_width=True)
     e3.download_button("⭐ Watch-list (CSV)", watch_df.to_csv(index=False), "watchlist.csv", disabled=watch_df.empty, use_container_width=True)
+    if watch_df.empty:
+        e3.caption("Add borrowers to the watch-list above to download it.")
 
 
 # =============================================================================== PAGE: borrower
@@ -395,28 +438,40 @@ def page_borrower():
         q = cA.text_input("🔎 Search any NSE/BSE company", "", placeholder="e.g. Tata Steel, Infosys, Gensol")
         opts = {}
         for r in book.itertuples():
-            opts[f"⭐ {r.symbol} (in loan book)"] = r.symbol
-        for h in c_search(q):
+            nm = C.KNOWN_NAMES.get(r.symbol, (r.symbol,))[0].replace(" Limited", "")
+            opts[f"⭐ {nm} · {r.symbol} (in loan book)"] = r.symbol
+        hits = c_search(q)
+        for h in hits:
             opts[f"{h['name']} · {h['symbol']}"] = h["symbol"]
+        if q and len(q) >= 2 and not hits:
+            cA.caption(f"No listed company matches “{q}”. Try the full name or the NSE symbol.")
         keys = list(opts)
-        default_sym = ss.get("sel_sym")
+        qp = st.query_params.get("sym")
+        if qp and qp not in opts.values():
+            opts[f"{qp}"] = qp
+            keys = list(opts)
+        default_sym = qp or ss.get("sel_sym")
         idx = next((i for i, k in enumerate(keys) if opts[k] == default_sym), 0)
         if q and len(opts) > len(book):
             idx = len(book)
         choice = cB.selectbox("Borrower", keys, index=idx)
         sym = opts[choice]
         ss["sel_sym"] = sym
+        st.query_params["sym"] = sym
         rb = book[book.symbol == sym]
-        ead = cC.number_input("Loan ₹ cr", 1.0, 100000.0, float(rb.exposure_cr.iloc[0]) if len(rb) else 250.0, 50.0)
-        ten = cD.number_input("Years left", 1.0, 20.0, float(rb.tenor_years.iloc[0]) if len(rb) else 3.0, 1.0)
+        what_if = "What-if amount for this page only. To change the loan book itself, use Loan book & settings."
+        ead = cC.number_input("Loan ₹ cr", 1.0, 100000.0, float(rb.exposure_cr.iloc[0]) if len(rb) else 250.0, 50.0, help=what_if)
+        ten = cD.number_input("Years left", 1.0, 20.0, float(rb.tenor_years.iloc[0]) if len(rb) else 3.0, 1.0, help=what_if)
 
     try:
         with st.spinner(f"Fetching live data for {sym}…"):
             comp = c_fetch(sym)
     except Exception as e:  # noqa: BLE001
-        st.error(f"Couldn't load {sym}: {e}. Check the symbol or try again in a minute.")
+        st.error(f"Couldn't load **{sym}**: {plain_err(e)}. Check the symbol, or try again in a minute.")
+        if st.button("Try again"):
+            st.rerun()
         st.stop()
-    gov = {"audit_issue": ss.get(f"gov_a_{sym}", False), "defaulted": ss.get(f"gov_d_{sym}", False)}
+    gov = {"audit_issue": ss.get(f"gov_a_{sym}", False), "defaulted": ss.get(f"gov_d_{sym}", False)}  # set by keep_tick()
     a = assess(comp, ead, ten, gov, mode=md, scenarios=SCEN)
     if not a["applicable"]:
         st.info(a["reason"])
@@ -440,273 +495,281 @@ def page_borrower():
     k4.metric("Expected loss", f"₹{a['ecl'] / 1e7:,.1f} cr", f"severe case ₹{a['scenarios']['Severe']['ecl'] / 1e7:,.1f} cr",
               delta_color="off", delta_arrow="off", border=True, help=GLOSS["Expected loss"])
 
-    tabs = st.tabs(["📋 Summary", "📐 Ratios", "🧪 Forensic checks", "📉 Default models", "🌪 Stress test", "👥 Peers", "🤖 AI analyst"])
+    tabs = st.tabs(["📋 Summary", "📐 Ratios", "🧪 Forensic checks", "📉 Default models", "🌪 Stress test", "👥 Peers", "🤖 AI analyst"],
+                   key="tab", bind="query-params")
 
     with tabs[0]:
-        CV.role_lens(a, comp)
-        st.divider()
-        L, R = st.columns([1.3, 1])
-        with L:
-            st.markdown("#### Red flags")
-            if not a["flags"]:
-                st.success("No red flags triggered.")
-            for f in a["flags"]:
-                c_ = {"High": CRIT, "Medium": SERIOUS, "Low": WARN}[f["severity"]]
-                st.markdown(f"<div class='flag' style='border-color:{c_}'><b>{f['severity']} · {f['title']}</b><br>"
-                            f"<span class='s'>{f['detail']}</span><br><span class='s'>📚 Like: {f['case']} · 🔎 Check: {f['check']}</span></div>",
-                            unsafe_allow_html=True)
-        with R:
-            st.markdown("#### How the default probability was built")
-            with st.container(border=True):
-                st.markdown(f"Base probability from {'calibrated rating' if cal else 'Ohlson + Zmijewski models'}: **{fmt(b['base_pd'], 'pd')}**")
-                for k_, (up_, lab) in C.INTEGRITY_UPLIFTS.items():
-                    on = a["integrity"]["fired"].get(k_)
-                    st.markdown(f"{'🔴' if on else '⚪'} {lab} <span class='s'>(+{up_:.1f})</span>", unsafe_allow_html=True)
-                st.markdown(f"× **integrity multiplier {a['integrity']['multiplier']:.1f}** = **{fmt(b['ia_pd'], 'pd')}**",
-                            help=GLOSS["Integrity multiplier"])
-            if a["covenants"]:
-                st.markdown("#### Suggested loan conditions (covenants)")
-                for cv in a["covenants"]:
-                    st.markdown(f"<div style='border-left:3px solid #2563eb;padding:6px 12px;margin-bottom:8px;background:#f8fafc;border-radius:4px'>"
-                                f"<b>{cv['covenant']}</b>: {cv['test']}<br><span style='font-size:0.85em;color:#475569'>Now: {cv['current']} · {cv['why']}</span></div>",
+        if tabs[0].open:
+            L, R = st.columns([1.3, 1])
+            with L:
+                st.markdown("#### Red flags")
+                if not a["flags"]:
+                    st.success("No red flags triggered.")
+                for f in a["flags"]:
+                    c_ = {"High": CRIT, "Medium": SERIOUS, "Low": WARN}[f["severity"]]
+                    st.markdown(f"<div class='flag' style='border-color:{c_}'><b>{f['severity']} · {f['title']}</b><br>"
+                                f"<span class='s'>{f['detail']}</span><br><span class='s'>📚 Like: {f['case']} · 🔎 Check: {f['check']}</span></div>",
                                 unsafe_allow_html=True)
-            with st.expander("Add facts from the annual report"):
-                st.checkbox("Qualified/adverse audit opinion or auditor resigned", key=f"gov_a_{sym}")
-                st.checkbox("Borrower has defaulted / rated 'D'", key=f"gov_d_{sym}")
-                CV.facts_inputs(sym)
-                st.caption("Ticking these updates the score. Use the AI analyst tab to read the annual report for you.")
+            with R:
+                st.markdown("#### How the default probability was built")
+                with st.container(border=True):
+                    st.markdown(f"Base probability from {'calibrated rating' if cal else 'Ohlson + Zmijewski models'}: **{fmt(b['base_pd'], 'pd')}**")
+                    for k_, (up_, lab) in C.INTEGRITY_UPLIFTS.items():
+                        on = a["integrity"]["fired"].get(k_)
+                        st.markdown(f"{'🔴' if on else '⚪'} {lab} <span class='s'>(+{up_:.1f})</span>", unsafe_allow_html=True)
+                    st.markdown(f"× **integrity multiplier {a['integrity']['multiplier']:.1f}** = **{fmt(b['ia_pd'], 'pd')}**",
+                                help=GLOSS["Integrity multiplier"])
+                if a["covenants"]:
+                    st.markdown("#### Suggested loan conditions (covenants)")
+                    for cv in a["covenants"]:
+                        st.markdown(f"<div style='border-left:3px solid #2563eb;padding:6px 12px;margin-bottom:8px;background:#f8fafc;border-radius:4px'>"
+                                    f"<b>{cv['covenant']}</b>: {cv['test']}<br><span style='font-size:0.85em;color:#475569'>Now: {cv['current']} · {cv['why']}</span></div>",
+                                    unsafe_allow_html=True)
+                with st.expander("Audit opinion and default (from the annual report)"):
+                    keep_tick("Qualified/adverse audit opinion or auditor resigned", f"gov_a_{sym}")
+                    keep_tick("Borrower has defaulted / rated 'D'", f"gov_d_{sym}")
+                    st.caption("Ticking these updates the score. Use the AI analyst tab to read the annual report for you.")
+
+            st.divider()
+            CV.role_lens(a, comp)
 
     with tabs[1]:
-        CV.liquidity_diagnostic(a)
-        CV.dupont(a)
-        st.markdown(f"#### All {len(REG)} ratios by family")
-        rt = a["ratio_table"]
-        years = list(rt.columns)
-        fam = st.segmented_control("Ratio family", FAMILIES, default=FAMILIES[0])
-        regs = [x for x in REG if x.family == (fam or FAMILIES[0])]
-        rows = []
-        for x in regs:
-            cur = rt.loc[x.key, years[-1]] if x.key in rt.index else float("nan")
-            rows.append({"": {"green": "🟢", "amber": "🟡", "red": "🔴", "grey": "⚪"}[light(x.key, cur)], "Ratio": x.name,
-                         **{f"FY{y}": fmt(rt.loc[x.key, y] if x.key in rt.index else float('nan'), x.fmt) for y in years},
-                         "How it's calculated": x.formula, "Session": x.session})
-        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", height=36 * (len(rows) + 1) + 4)
-        st.caption("🟢 healthy · 🟡 borderline · 🔴 weak, using thresholds from the course slides where given. Debt-service ratios use "
-                   "recurring earnings (one-off gains removed).")
-        st.download_button("Download all ratios (CSV)", rt.to_csv(), f"{sym}_ratios.csv")
+        if tabs[1].open:
+            CV.liquidity_diagnostic(a)
+            CV.dupont(a)
+            st.markdown(f"#### All {len(REG)} ratios by family")
+            rt = a["ratio_table"]
+            years = list(rt.columns)
+            fam = st.segmented_control("Ratio family", FAMILIES, default=FAMILIES[0])
+            regs = [x for x in REG if x.family == (fam or FAMILIES[0])]
+            rows = []
+            for x in regs:
+                cur = rt.loc[x.key, years[-1]] if x.key in rt.index else float("nan")
+                rows.append({"Signal": {"green": "🟢 Healthy", "amber": "🟡 Borderline", "red": "🔴 Weak", "grey": "⚪ No rule"}[light(x.key, cur)],
+                         "Ratio": x.name,
+                             **{f"FY{y}": fmt(rt.loc[x.key, y] if x.key in rt.index else float('nan'), x.fmt) for y in years},
+                             "How it's calculated": x.formula, "Session": x.session})
+            st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", height=36 * (len(rows) + 1) + 4)
+            st.caption("🟢 healthy · 🟡 borderline · 🔴 weak, using thresholds from the course slides where given. Debt-service ratios use "
+                       "recurring earnings (one-off gains removed).")
+            st.download_button("Download all ratios (CSV)", rt.to_csv(), f"{sym}_ratios.csv")
 
     with tabs[2]:
-        integ = a["integrity"]
-        f1, f2, f3 = st.columns(3)
-        with f1:
-            bn = integ["beneish"]
-            m_ = bn.get("m")
-            st.metric("Beneish M-score", fmt(m_), "manipulator zone" if ok(m_) and m_ > -2.22 else "below −2.22 cut-off",
-                      delta_color="inverse" if ok(m_) and m_ > -2.22 else "normal", border=True, help=GLOSS["Beneish M-score"])
-            comp_ = bn.get("components", {})
-            fig = go.Figure(go.Bar(x=[comp_[k] if ok(comp_[k]) else None for k in comp_], y=list(comp_), orientation="h",
-                                   marker_color=BLUE, hovertemplate="%{y}: %{x:.2f}<extra></extra>"))
-            fig.add_vline(x=1, line=dict(color="#999", dash="dot"))
-            st.plotly_chart(plot_style(fig, 240), width="stretch")
-            st.caption("Bars above 1 push the score up.")
-        with f2:
-            st.metric("Montier C-score", f"{integ['montier']['score']} / 6", "more = more red flags", delta_color="off", delta_arrow="off", border=True)
-            for k_, v in integ["montier"]["items"].items():
-                st.markdown(f"{'🔴' if v else '⚪'} {k_}")
-            st.metric("Piotroski F-score", f"{a['piotroski']['score']} / 9", "more = stronger", delta_color="off", delta_arrow="off", border=True)
-            with st.popover("See the 9 Piotroski tests"):
-                for k_, v in a["piotroski"]["items"].items():
-                    st.markdown(f"{'🟢' if v else '⚪'} {k_}")
-        with f3:
-            bf = integ["benford"]
-            st.metric("Benford's law test", "Unusual" if bf.get("flag") else "Normal", f"KS {fmt(bf.get('ks'))} vs cut-off {fmt(bf.get('cutoff'))}",
-                      delta_color="off", delta_arrow="off", border=True, help=GLOSS["Benford's law"])
-            if bf.get("actual"):
-                fig = go.Figure()
-                fig.add_bar(x=list(range(1, 10)), y=[bf["actual"][d] * 100 for d in range(1, 10)], name="Reported", marker_color=BLUE)
-                fig.add_scatter(x=list(range(1, 10)), y=[bf["expected"][d] * 100 for d in range(1, 10)], name="Benford", mode="lines+markers",
-                                line=dict(color=ORANGE, width=2))
-                fig.update_layout(legend=dict(orientation="h", y=-0.3))
-                fig.update_xaxes(title="first digit")
-                st.plotly_chart(plot_style(fig, 230), width="stretch")
-        g1, g2, g3, g4 = st.columns(4)
-        g1.metric("Real earnings management", fmt(a["rem"].get("aggregate"), "pct"), "above 0 = profit pushed up", delta_color="off", delta_arrow="off",
-                  border=True, help="−Ab_CFO + Ab_PROD − Ab_DISX vs the company's own history (Session 11-12)")
-        g2.metric("Behavioural velocity", fmt(a["velocity"].get("max"), "pct"), f"fastest: {a['velocity'].get('driver') or '–'}",
-                  delta_color="off", delta_arrow="off", border=True, help="How much faster debt/receivables/inventory grew than sales (professor's signal)")
-        g3.metric("Cash vs profit (3 yrs)", fmt(a["lpr"], "x"), "below 1 = profit not turning into cash", delta_color="off", delta_arrow="off", border=True,
-                  help="Liquidity-to-Profitability Ratio (professor's signal)")
-        g4.metric("One-off items", fmt(r["one_off_share"], "pct"), "share of pre-tax profit", delta_color="off", delta_arrow="off", border=True,
-                  help="Classification-shifting check (Sessions 1-2, 11-12)")
+        if tabs[2].open:
+            integ = a["integrity"]
+            f1, f2, f3 = st.columns(3)
+            with f1:
+                bn = integ["beneish"]
+                m_ = bn.get("m")
+                st.metric("Beneish M-score", fmt(m_), "manipulator zone" if ok(m_) and m_ > -2.22 else "below −2.22 cut-off",
+                          delta_color="inverse" if ok(m_) and m_ > -2.22 else "normal", border=True, help=GLOSS["Beneish M-score"])
+                comp_ = bn.get("components", {})
+                fig = go.Figure(go.Bar(x=[comp_[k] if ok(comp_[k]) else None for k in comp_], y=list(comp_), orientation="h",
+                                       marker_color=BLUE, hovertemplate="%{y}: %{x:.2f}<extra></extra>"))
+                fig.add_vline(x=1, line=dict(color="#999", dash="dot"))
+                st.plotly_chart(plot_style(fig, 240), width="stretch")
+                st.caption("Bars above 1 push the score up.")
+            with f2:
+                st.metric("Montier C-score", f"{integ['montier']['score']} / 6", "more = more red flags", delta_color="off", delta_arrow="off", border=True)
+                for k_, v in integ["montier"]["items"].items():
+                    st.markdown(f"{'🔴' if v else '⚪'} {k_}")
+                st.metric("Piotroski F-score", f"{a['piotroski']['score']} / 9", "more = stronger", delta_color="off", delta_arrow="off", border=True)
+                with st.popover("See the 9 Piotroski tests"):
+                    for k_, v in a["piotroski"]["items"].items():
+                        st.markdown(f"{'🟢' if v else '⚪'} {k_}")
+            with f3:
+                bf = integ["benford"]
+                st.metric("Benford's law test", "Unusual" if bf.get("flag") else "Normal", f"KS {fmt(bf.get('ks'))} vs cut-off {fmt(bf.get('cutoff'))}",
+                          delta_color="off", delta_arrow="off", border=True, help=GLOSS["Benford's law"])
+                if bf.get("actual"):
+                    fig = go.Figure()
+                    fig.add_bar(x=list(range(1, 10)), y=[bf["actual"][d] * 100 for d in range(1, 10)], name="Reported", marker_color=BLUE)
+                    fig.add_scatter(x=list(range(1, 10)), y=[bf["expected"][d] * 100 for d in range(1, 10)], name="Benford", mode="lines+markers",
+                                    line=dict(color=ORANGE, width=2))
+                    fig.update_layout(legend=dict(orientation="h", y=-0.3))
+                    fig.update_xaxes(title="first digit")
+                    st.plotly_chart(plot_style(fig, 230), width="stretch")
+            g1, g2, g3, g4 = st.columns(4)
+            g1.metric("Real earnings management", fmt(a["rem"].get("aggregate"), "pct"), "above 0 = profit pushed up", delta_color="off", delta_arrow="off",
+                      border=True, help="−Ab_CFO + Ab_PROD − Ab_DISX vs the company's own history (Session 11-12)")
+            g2.metric("Behavioural velocity", fmt(a["velocity"].get("max"), "pct"), f"fastest: {a['velocity'].get('driver') or '–'}",
+                      delta_color="off", delta_arrow="off", border=True, help="How much faster debt/receivables/inventory grew than sales (professor's signal)")
+            g3.metric("Cash vs profit (3 yrs)", fmt(a["lpr"], "x"), "below 1 = profit not turning into cash", delta_color="off", delta_arrow="off", border=True,
+                      help="Liquidity-to-Profitability Ratio (professor's signal)")
+            g4.metric("One-off items", fmt(r["one_off_share"], "pct"), "share of pre-tax profit", delta_color="off", delta_arrow="off", border=True,
+                      help="Classification-shifting check (Sessions 1-2, 11-12)")
 
-        st.divider()
-        CV.forensic_extras(a, comp, sym)
+            st.divider()
+            CV.forensic_extras(a, comp, sym)
 
     with tabs[3]:
-        d = b["distress"]
-        st.markdown(f"**{d['votes_n']} of 5 bankruptcy models say 'danger'**")
-        rows = [["Altman " + d["altman_model"], fmt(d["altman"]), d["altman_zone"], "S7-8"],
-                ["Altman Z' (private-firm, book equity)", fmt(d.get("altman_zp")), d.get("altman_zp_zone", "n/a"), "S7-8"],
-                ["Ohlson O (2-year default probability)", fmt(d["ohlson_p"], "pct"), "above 50% = danger", "S9-10"],
-                ["Zmijewski (probability)", fmt(d["zmijewski_p"], "pct"), "above 50% = danger", "S11-12"],
-                ["Springate", fmt(d["springate"]), "below 0.862 = danger", "S11-12"],
-                ["Fulmer H", fmt(d["fulmer"]), "below 0 = danger", "S11-12"],
-                ["Kaplan-Zingales", fmt(d["kz"]), "higher = harder to raise money", "S11-12"]]
-        st.dataframe(pd.DataFrame(rows, columns=["Model", "Value", "Rule", "Session"]), hide_index=True, width="stretch")
-        if ss.ext and cal:
-            st.markdown("**Calibrated rating** " + chip("extension", "ext"), unsafe_allow_html=True)
-            x1, x2, x3 = st.columns(3)
-            x1.metric("Accounting view (Altman EM)", cal["accounting"].get("rating") or "–", f"score {fmt(cal['accounting']['em_score'])}",
-                      delta_color="off", delta_arrow="off", border=True)
-            mk = cal["market"]
-            x2.metric("Market view (Merton)", mk.get("rating") or "–", f"distance to default {fmt(mk.get('dd'))}", delta_color="off", delta_arrow="off", border=True)
-            x3.metric("Blended implied rating", cal["implied_rating"], f"1-yr default rate {fmt(b['base_pd'], 'pd')}", delta_color="off", delta_arrow="off", border=True)
-            if cal["accounting"]["rating"] and mk.get("rating"):
-                gap = abs(RATING_ORDER.index(cal["accounting"]["rating"]) - RATING_ORDER.index(mk["rating"]))
-                if gap >= 6:
-                    st.warning(f"The accounts and the share price disagree by {gap} rating notches. The market may see support or growth "
-                               "the accounts don't show, or the accounts may be lagging. Worth an analyst's review.")
-        tr = []
-        for y in list(comp.fin.index)[1:]:
-            ay = assess(comp, ead, ten, gov, year=y, mode=md, scenarios=SCEN)
-            tr.append({"FY": f"FY{y}", "Before integrity check": ay["scenarios"]["Base"]["base_pd"] * 100,
-                       "After integrity check": ay["scenarios"]["Base"]["ia_pd"] * 100, "stage": ay["stage"]})
-        trd = pd.DataFrame(tr)
-        fig = go.Figure()
-        fig.add_scatter(x=trd["FY"], y=trd["Before integrity check"], name="Before integrity check", mode="lines+markers", line=dict(color=GREY, width=2))
-        fig.add_scatter(x=trd["FY"], y=trd["After integrity check"], name="After integrity check", mode="lines+markers+text",
-                        line=dict(color=BLUE, width=2), text=[STAGE_ICON[s] for s in trd["stage"]], textposition="top center")
-        fig.update_layout(title="Default probability over time (each year uses only data available then)", legend=dict(orientation="h", y=-0.25),
-                          hovermode="x unified")
-        fig.update_yaxes(title="% chance of default in 12 months")
-        st.plotly_chart(plot_style(fig, 320), width="stretch")
+        if tabs[3].open:
+            d = b["distress"]
+            st.markdown(f"**{d['votes_n']} of 5 bankruptcy models say 'danger'**")
+            rows = [["Altman " + d["altman_model"], fmt(d["altman"]), d["altman_zone"], "S7-8"],
+                    ["Altman Z' (private-firm, book equity)", fmt(d.get("altman_zp")), d.get("altman_zp_zone", "n/a"), "S7-8"],
+                    ["Ohlson O (2-year default probability)", fmt(d["ohlson_p"], "pct"), "above 50% = danger", "S9-10"],
+                    ["Zmijewski (probability)", fmt(d["zmijewski_p"], "pct"), "above 50% = danger", "S11-12"],
+                    ["Springate", fmt(d["springate"]), "below 0.862 = danger", "S11-12"],
+                    ["Fulmer H", fmt(d["fulmer"]), "below 0 = danger", "S11-12"],
+                    ["Kaplan-Zingales", fmt(d["kz"]), "higher = harder to raise money", "S11-12"]]
+            st.dataframe(pd.DataFrame(rows, columns=["Model", "Value", "Rule", "Session"]), hide_index=True, width="stretch")
+            if ss.ext and cal:
+                st.markdown("**Calibrated rating** " + chip("extension", "ext"), unsafe_allow_html=True)
+                x1, x2, x3 = st.columns(3)
+                x1.metric("Accounting view (Altman EM)", cal["accounting"].get("rating") or "–", f"score {fmt(cal['accounting']['em_score'])}",
+                          delta_color="off", delta_arrow="off", border=True)
+                mk = cal["market"]
+                x2.metric("Market view (Merton)", mk.get("rating") or "–", f"distance to default {fmt(mk.get('dd'))}", delta_color="off", delta_arrow="off", border=True)
+                x3.metric("Blended implied rating", cal["implied_rating"], f"1-yr default rate {fmt(b['base_pd'], 'pd')}", delta_color="off", delta_arrow="off", border=True)
+                if cal["accounting"]["rating"] and mk.get("rating"):
+                    gap = abs(RATING_ORDER.index(cal["accounting"]["rating"]) - RATING_ORDER.index(mk["rating"]))
+                    if gap >= 6:
+                        st.warning(f"The accounts and the share price disagree by {gap} rating notches. The market may see support or growth "
+                                   "the accounts don't show, or the accounts may be lagging. Worth an analyst's review.")
+            tr = []
+            for y in list(comp.fin.index)[1:]:
+                ay = assess(comp, ead, ten, gov, year=y, mode=md, scenarios=SCEN)
+                tr.append({"FY": f"FY{y}", "Before integrity check": ay["scenarios"]["Base"]["base_pd"] * 100,
+                           "After integrity check": ay["scenarios"]["Base"]["ia_pd"] * 100, "stage": ay["stage"]})
+            trd = pd.DataFrame(tr)
+            fig = go.Figure()
+            fig.add_scatter(x=trd["FY"], y=trd["Before integrity check"], name="Before integrity check", mode="lines+markers", line=dict(color=GREY, width=2))
+            fig.add_scatter(x=trd["FY"], y=trd["After integrity check"], name="After integrity check", mode="lines+markers+text",
+                            line=dict(color=BLUE, width=2), text=[STAGE_ICON[s] for s in trd["stage"]], textposition="top center")
+            fig.update_layout(title="Default probability over time (each year uses only data available then)", legend=dict(orientation="h", y=-0.25),
+                              hovermode="x unified")
+            fig.update_yaxes(title="% chance of default in 12 months")
+            st.plotly_chart(plot_style(fig, 320), width="stretch")
 
     with tabs[4]:
-        st.caption("Each scenario re-runs the ratios, default models and loss. Change the shocks in **Loan book & settings**.")
-        sc = a["scenarios"]
-        cols = st.columns(3)
-        for col, (name, s_) in zip(cols, sc.items()):
-            col.metric(f"{name} ({s_['weight']:.0%} weight)", f"₹{s_['ecl'] / 1e7:,.1f} cr",
-                       f"default prob. {fmt(s_['ia_pd'], 'pd')} · {s_['distress']['votes_n']}/5 danger votes", delta_color="off", delta_arrow="off", border=True)
-        fig = go.Figure(go.Bar(x=list(sc), y=[s_["ecl"] / 1e7 for s_ in sc.values()], marker_color=[GOOD, WARN, CRIT],
-                               text=[f"₹{s_['ecl'] / 1e7:,.1f} cr" for s_ in sc.values()], textposition="outside", cliponaxis=False))
-        fig.add_hline(y=a["ecl"] / 1e7, line=dict(color=BLUE, dash="dot"), annotation_text="probability-weighted")
-        fig.update_yaxes(title="Expected loss (₹ crore)")
-        st.plotly_chart(plot_style(fig, 300), width="stretch")
+        if tabs[4].open:
+            st.caption("Each scenario re-runs the ratios, default models and loss. Change the shocks in **Loan book & settings**.")
+            sc = a["scenarios"]
+            cols = st.columns(3)
+            for col, (name, s_) in zip(cols, sc.items()):
+                col.metric(f"{name} ({s_['weight']:.0%} weight)", f"₹{s_['ecl'] / 1e7:,.1f} cr",
+                           f"default prob. {fmt(s_['ia_pd'], 'pd')} · {s_['distress']['votes_n']}/5 danger votes", delta_color="off", delta_arrow="off", border=True)
+            fig = go.Figure(go.Bar(x=list(sc), y=[s_["ecl"] / 1e7 for s_ in sc.values()], marker_color=[GOOD, WARN, CRIT],
+                                   text=[f"₹{s_['ecl'] / 1e7:,.1f} cr" for s_ in sc.values()], textposition="outside", cliponaxis=False))
+            fig.add_hline(y=a["ecl"] / 1e7, line=dict(color=BLUE, dash="dot"), annotation_text="probability-weighted")
+            fig.update_yaxes(title="Expected loss (₹ crore)")
+            st.plotly_chart(plot_style(fig, 300), width="stretch")
 
     with tabs[5]:
-        try:
-            found = c_peers(sym, comp.industry, comp.market.get("market_cap"))
-        except Exception:  # noqa: BLE001
-            found = []
-            st.info("Automatic peer search is busy; add peers by symbol below.")
-        st.caption(f"Suggested from the same Yahoo industry ('{comp.industry}'). Remove any that aren't real competitors.")
-        extra = st.text_input("Add peers (NSE symbols, comma-separated)", "", placeholder="e.g. JSWSTEEL.NS, SAIL.NS")
-        extra_l = [s.strip().upper() for s in extra.split(",") if s.strip()]
-        chosen = st.multiselect("Peers", list(dict.fromkeys([p["symbol"] for p in found] + extra_l)),
-                                default=[p["symbol"] for p in found] + extra_l)
-        if chosen and (st.button("Compare with peers", type="primary") or ss.get(f"pr_{sym}") == tuple(chosen)):
-            ss[f"pr_{sym}"] = tuple(chosen)
-            with st.spinner("Scoring peers…"):
-                pt, pfail = c_peer_table(tuple(chosen), md)
-            if pfail:
-                st.caption("Couldn't load: " + ", ".join(pfail))
-            if not pt.empty:
-                me = {k: r.get(k) for k in PEER_RATIOS}
-                me["ia_pd"] = b["ia_pd"]
-                an = anomaly(me, pt)
-                ss[f"peerctx_{sym}"] = {"anomaly_index": round(an["index"], 2) if ok(an["index"]) else None,
-                                        "pd_vs_peer_median": round(an["pd_ratio"], 2) if ok(an["pd_ratio"]) else None,
-                                        "outliers": [f"{x['metric']}: {x['verdict']}" for x in an["details"] if x["outlier"]]}
-                p1, p2 = st.columns(2)
-                p1.metric("How unusual vs peers", fmt(an["index"]), "above 1.5 = unusual", delta_color="off", delta_arrow="off", border=True,
-                          help="Peer Group Anomaly Index (professor's signal): average distance from the peer median")
-                p2.metric("Default risk vs peers", fmt(an["pd_ratio"], "x"), "2x or more = early warning", delta_color="off", delta_arrow="off", border=True)
-                det = pd.DataFrame(an["details"])
-                if len(det):
-                    fm = {x.key: x.fmt for x in REG}
-                    det["Company"] = [fmt(v, fm.get(k, "num")) for v, k in zip(det["company"], det["key"])]
-                    det["Peer median"] = [fmt(v, fm.get(k, "num")) for v, k in zip(det["peer_median"], det["key"])]
-                    det["Verdict"] = [v or "in line" for v in det["verdict"]]
-                    st.dataframe(det[["metric", "Company", "Peer median", "Verdict"]].rename(columns={"metric": "Ratio"}),
-                                 hide_index=True, width="stretch")
+        if tabs[5].open:
+            try:
+                found = c_peers(sym, comp.industry, comp.market.get("market_cap"))
+            except Exception:  # noqa: BLE001
+                found = []
+                st.info("Automatic peer search is busy; add peers by symbol below.")
+            st.caption(f"Suggested from the same Yahoo industry ('{comp.industry}'). Remove any that aren't real competitors.")
+            extra = st.text_input("Add peers (NSE symbols, comma-separated)", "", placeholder="e.g. JSWSTEEL.NS, SAIL.NS")
+            extra_l = [s.strip().upper() for s in extra.split(",") if s.strip()]
+            chosen = st.multiselect("Peers", list(dict.fromkeys([p["symbol"] for p in found] + extra_l)),
+                                    default=[p["symbol"] for p in found] + extra_l)
+            if chosen and (st.button("Compare with peers", type="primary") or ss.get(f"pr_{sym}") == tuple(chosen)):
+                ss[f"pr_{sym}"] = tuple(chosen)
+                with st.spinner("Scoring peers…"):
+                    pt, pfail = c_peer_table(tuple(chosen), md)
+                if pfail:
+                    st.caption("Couldn't load: " + ", ".join(pfail))
+                if not pt.empty:
+                    me = {k: r.get(k) for k in PEER_RATIOS}
+                    me["ia_pd"] = b["ia_pd"]
+                    an = anomaly(me, pt)
+                    ss[f"peerctx_{sym}"] = {"anomaly_index": round(an["index"], 2) if ok(an["index"]) else None,
+                                            "pd_vs_peer_median": round(an["pd_ratio"], 2) if ok(an["pd_ratio"]) else None,
+                                            "outliers": [f"{x['metric']}: {x['verdict']}" for x in an["details"] if x["outlier"]]}
+                    p1, p2 = st.columns(2)
+                    p1.metric("How unusual vs peers", fmt(an["index"]), "above 1.5 = unusual", delta_color="off", delta_arrow="off", border=True,
+                              help="Peer Group Anomaly Index (professor's signal): average distance from the peer median")
+                    p2.metric("Default risk vs peers", fmt(an["pd_ratio"], "x"), "2x or more = early warning", delta_color="off", delta_arrow="off", border=True)
+                    det = pd.DataFrame(an["details"])
+                    if len(det):
+                        fm = {x.key: x.fmt for x in REG}
+                        det["Company"] = [fmt(v, fm.get(k, "num")) for v, k in zip(det["company"], det["key"])]
+                        det["Peer median"] = [fmt(v, fm.get(k, "num")) for v, k in zip(det["peer_median"], det["key"])]
+                        det["Verdict"] = [v or "in line" for v in det["verdict"]]
+                        st.dataframe(det[["metric", "Company", "Peer median", "Verdict"]].rename(columns={"metric": "Ratio"}),
+                                     hide_index=True, width="stretch")
 
     with tabs[6]:
-        ctx = ai.borrower_context(a, ss.get(f"peerctx_{sym}"))
-        st.caption("The AI only sees RiskLens's own numbers and is not allowed to calculate. Every number it writes is fact-checked.")
-        nk = f"note_{sym}_{md}"
-        if st.button("✨ Write a risk-committee note", type="primary"):
-            if KEY:
-                try:
-                    with st.spinner("Drafting…"):
-                        ss[nk] = ai.borrower_note(ctx, KEY)
-                except Exception as e:  # noqa: BLE001
-                    st.error(f"AI is busy right now ({e}). Showing a rule-based summary instead.")
+        if tabs[6].open:
+            ctx = ai.borrower_context(a, ss.get(f"peerctx_{sym}"))
+            st.caption("The AI only sees RiskLens's own numbers and is not allowed to calculate. Every number it writes is fact-checked.")
+            nk = f"note_{sym}_{md}"
+            if st.button("✨ Write a risk-committee note", type="primary"):
+                if KEY:
+                    try:
+                        with st.spinner("Drafting…"):
+                            ss[nk] = ai.borrower_note(ctx, KEY)
+                    except Exception as e:  # noqa: BLE001
+                        st.warning("The AI service didn't answer (it is often busy for a minute). Showing the rule-based summary instead; press the button again to retry.")
+                        ss[nk] = ai.rule_summary(ctx)
+                else:
                     ss[nk] = ai.rule_summary(ctx)
-            else:
-                ss[nk] = ai.rule_summary(ctx)
-        if nk in ss:
-            with st.container(border=True):
-                st.markdown(ss[nk])
-            chk = ai.check_numbers(ss[nk], ctx)
-            if chk["checked"]:
-                (st.warning if chk["unmatched"] else st.success)(
-                    f"✔ Fact check: {chk['matched']} of {chk['checked']} numbers match the calculations"
-                    + (f" · not found: {', '.join(chk['unmatched'])}" if chk["unmatched"] else ""))
-        n1, n2 = st.columns(2)
-        with n1:
-            st.markdown("#### 📰 News scan " + chip("extension", "ext"), unsafe_allow_html=True)
-            if not ss.ext:
-                st.caption("Turn on extensions in the sidebar to scan recent news.")
-            elif st.button("Scan recent headlines"):
+            if nk in ss:
+                with st.container(border=True):
+                    st.markdown(ss[nk])
+                chk = ai.check_numbers(ss[nk], ctx)
+                if chk["checked"]:
+                    (st.warning if chk["unmatched"] else st.success)(
+                        f"✔ Fact check: {chk['matched']} of {chk['checked']} numbers match the calculations"
+                        + (f" · not found: {', '.join(chk['unmatched'])}" if chk["unmatched"] else ""))
+            n1, n2 = st.columns(2)
+            with n1:
+                st.markdown("#### 📰 News scan " + chip("extension", "ext"), unsafe_allow_html=True)
+                if not ss.ext:
+                    st.caption("Turn on extensions in the sidebar to scan recent news.")
+                elif st.button("Scan recent headlines"):
+                    try:
+                        items = ai.fetch_news(sym)
+                        lab = ai.classify_news(comp.name, items, KEY) if (items and KEY) else items
+                        if not items:
+                            st.info("No recent headlines found.")
+                        for x in lab:
+                            ic = {"negative": "🔴", "positive": "🟢"}.get(x.get("sentiment"), "⚪")
+                            st.markdown(f"{ic} **{x['title']}**  \n<span class='s'>{x['date']} · {x.get('category', '')} · {x.get('why', '')}</span>",
+                                        unsafe_allow_html=True)
+                    except Exception as e:  # noqa: BLE001
+                        st.warning("Couldn't fetch headlines right now. Press the button again in a minute.")
+            with n2:
+                st.markdown("#### 📑 Read the annual report for me")
+                pdf = st.file_uploader("Upload the annual report (PDF)", type="pdf", key=f"ar_{sym}")
+                rk = f"ar_res_{sym}"
+                if pdf is not None and st.button("Extract audit & borrowing facts", disabled=not KEY):
+                    with st.spinner("Reading the report (large PDFs take about a minute)…"):
+                        text, n = ai.pdf_text(pdf)
+                        res = ai.read_annual_report(text, KEY)
+                    ss[rk] = {"res": res, "pages": n, "filled": CV.queue_ai_facts(sym, res)}
+                    st.rerun()
+                if rk in ss:
+                    res, n_f = ss[rk]["res"], ss[rk]["filled"]
+                    st.caption(f"Read {ss[rk]['pages']} pages; only audit, borrowing, related-party and contingent-liability passages were sent to the AI.")
+                    if n_f:
+                        st.success(f"Filled {n_f} figures into Forensic checks → 'Annual-report figures'. Check them against the PDF.")
+                    st.json(res)
+                    op = str(res.get("audit_opinion") or "").lower()
+                    if any(w in op for w in ("qualified", "adverse", "disclaimer")) and "unmodified" not in op:
+                        st.error("The audit opinion is modified. Tick it under Summary → 'Audit opinion and default'.")
+            st.markdown("#### 💬 Ask about this borrower")
+            ck = f"chat_{sym}_{md}"
+            ss.setdefault(ck, [])
+            for m in ss[ck]:
+                with st.chat_message(m["role"]):
+                    st.markdown(m["content"])
+            if qn := st.chat_input("e.g. Why is the default probability higher than last year?", disabled=not KEY):
+                ss[ck].append({"role": "user", "content": qn})
                 try:
-                    items = ai.fetch_news(sym)
-                    lab = ai.classify_news(comp.name, items, KEY) if (items and KEY) else items
-                    if not items:
-                        st.info("No recent headlines found.")
-                    for x in lab:
-                        ic = {"negative": "🔴", "positive": "🟢"}.get(x.get("sentiment"), "⚪")
-                        st.markdown(f"{ic} **{x['title']}**  \n<span class='s'>{x['date']} · {x.get('category', '')} · {x.get('why', '')}</span>",
-                                    unsafe_allow_html=True)
+                    ans = ai.answer(qn, ctx, ss[ck], KEY)
+                    chk = ai.check_numbers(ans, ctx)
+                    if chk["unmatched"]:
+                        ans += f"\n\n_⚠ Fact check: {', '.join(chk['unmatched'])} not found in the calculations._"
                 except Exception as e:  # noqa: BLE001
-                    st.error(f"News unavailable right now ({e}).")
-        with n2:
-            st.markdown("#### 📑 Read the annual report for me")
-            pdf = st.file_uploader("Upload the annual report (PDF)", type="pdf", key=f"ar_{sym}")
-            rk = f"ar_res_{sym}"
-            if pdf is not None and st.button("Extract audit & borrowing facts", disabled=not KEY):
-                with st.spinner("Reading the report (large PDFs take about a minute)…"):
-                    text, n = ai.pdf_text(pdf)
-                    res = ai.read_annual_report(text, KEY)
-                ss[rk] = {"res": res, "pages": n, "filled": CV.queue_ai_facts(sym, res)}
+                    ans = "The AI service didn't answer (it is often busy for a minute). Please ask again."
+                ss[ck].append({"role": "assistant", "content": ans})
                 st.rerun()
-            if rk in ss:
-                res, n_f = ss[rk]["res"], ss[rk]["filled"]
-                st.caption(f"Read {ss[rk]['pages']} pages; only audit, borrowing, related-party and contingent-liability passages were sent to the AI.")
-                if n_f:
-                    st.success(f"Filled {n_f} figures into Summary → 'Add facts from the annual report'. They now drive the "
-                               "Coffee Day checks and Collateral Propensity Score in the Forensic tab. Check them against the PDF.")
-                st.json(res)
-                op = str(res.get("audit_opinion") or "").lower()
-                if any(w in op for w in ("qualified", "adverse", "disclaimer")) and "unmodified" not in op:
-                    st.error("The audit opinion is modified. Tick it under Summary → 'Add facts from the annual report'.")
-        st.markdown("#### 💬 Ask about this borrower")
-        ck = f"chat_{sym}_{md}"
-        ss.setdefault(ck, [])
-        for m in ss[ck]:
-            with st.chat_message(m["role"]):
-                st.markdown(m["content"])
-        if qn := st.chat_input("e.g. Why is the default probability higher than last year?", disabled=not KEY):
-            ss[ck].append({"role": "user", "content": qn})
-            try:
-                ans = ai.answer(qn, ctx, ss[ck], KEY)
-                chk = ai.check_numbers(ans, ctx)
-                if chk["unmatched"]:
-                    ans += f"\n\n_⚠ Fact check: {', '.join(chk['unmatched'])} not found in the calculations._"
-            except Exception as e:  # noqa: BLE001
-                ans = f"AI is busy right now ({e})."
-            ss[ck].append({"role": "assistant", "content": ans})
-            st.rerun()
 
 
 # =============================================================================== PAGE: model lab
@@ -728,9 +791,15 @@ def page_models():
             except Exception:  # noqa: BLE001
                 pass
         stt.update(label=f"Loaded {len(comps)} of {len(syms)} borrowers", state="complete")
+    if len(comps) < 3:
+        st.warning(f"Only {len(comps)} of {len(syms)} borrowers could be loaded, and a panel needs at least 3. "
+                   "Yahoo Finance may be limiting requests: try again in a minute.")
+        if st.button("Try again"):
+            st.rerun()
+        return
     df = P.build_panel(comps)
 
-    c1, c2 = st.columns([1, 2.4])
+    c1, c2 = st.columns([1, 3])
     tgt = c1.selectbox("What we explain (dependent variable)", list(P.TARGETS), format_func=P.TARGETS.get)
     xs = c2.multiselect("Possible drivers", list(P.DRIVERS), default=["roa", "tangibility", "size", "current_ratio", "icr_log"],
                         format_func=lambda k: P.DRIVERS[k][0])
@@ -818,34 +887,60 @@ def page_models():
 # =============================================================================== PAGE: settings
 def page_settings():
     st.markdown("# Loan book & settings")
-    st.markdown("<div class='sub'>Change who we lend to, our risk limits and the stress tests. Everything updates instantly.</div>",
+    st.markdown("<div class='sub'>Change who we lend to, our risk limits and the stress tests. Each tab shows the effect as you change it.</div>",
                 unsafe_allow_html=True)
-    t1, t2, t3 = st.tabs(["🏦 Loan book", "🎯 Risk limits", "🌪 Stress test"])
+    t1, t2, t3 = st.tabs(["🏦 Loan book", "🎯 Risk limits", "🌪 Stress test"], key="stab", bind="query-params")
     with t1:
-        st.markdown("Upload your own book as a CSV with columns **symbol, exposure_cr, tenor_years** (e.g. `TATASTEEL.NS, 900, 5`), "
-                    "or edit the table directly. Use NSE symbols ending in `.NS`.")
-        up = st.file_uploader("Upload loan book (CSV)", type="csv")
-        if up is not None:
+        st.markdown("Upload a CSV with columns **symbol, exposure_cr, tenor_years** (e.g. `TATASTEEL.NS, 900, 5`), or edit the table. "
+                    "NSE symbols end in `.NS`, BSE in `.BO`.")
+        up = st.file_uploader("Loan book file", type="csv")
+        if up is not None and ss.get("_last_upload") != up.file_id:
             try:
                 u = pd.read_csv(up)
                 u.columns = [c.strip().lower() for c in u.columns]
+                missing = [c for c in ("symbol", "exposure_cr") if c not in u.columns]
+                if missing:
+                    raise ValueError("missing column " + ", ".join(missing))
+                ss.book_prev = ss.book.copy()
                 ss.book = pd.DataFrame({"symbol": u["symbol"].astype(str).str.upper().str.strip(),
-                                        "exposure_cr": u["exposure_cr"].astype(float),
-                                        "tenor_years": (u["tenor_years"] if "tenor_years" in u else pd.Series([3] * len(u))).astype(float)})
-                st.success(f"Loaded {len(ss.book)} borrowers.")
+                                        "exposure_cr": pd.to_numeric(u["exposure_cr"], errors="coerce"),
+                                        "tenor_years": (pd.to_numeric(u["tenor_years"], errors="coerce") if "tenor_years" in u
+                                                        else pd.Series([3.0] * len(u)))})
+                ss["_last_upload"] = up.file_id
+                ss["_book_msg"] = f"Loaded {len(ss.book)} borrowers from {up.name}."
             except Exception as e:  # noqa: BLE001
-                st.error(f"Couldn't read that file: {e}")
+                why = str(e) if "missing column" in str(e) else "it doesn't look like a CSV with those columns"
+                st.error(f"Couldn't use {up.name}: {why}. Your current book is unchanged.")
         edited = st.data_editor(ss.book, num_rows="dynamic", hide_index=True, width="stretch",
-                                column_config={"symbol": st.column_config.TextColumn("NSE symbol"),
-                                               "exposure_cr": st.column_config.NumberColumn("Loan (₹ cr)", min_value=0.0),
+                                height=min(36 * (len(ss.book) + 2) + 4, 640),
+                                column_config={"symbol": st.column_config.TextColumn("NSE/BSE symbol", required=True),
+                                               "exposure_cr": st.column_config.NumberColumn("Loan (₹ cr)", min_value=0.0, required=True),
                                                "tenor_years": st.column_config.NumberColumn("Years left", min_value=0.5)})
         ss.book = edited
+        # field-level checks next to the table (cell.invalid), not on another page
+        sy = ss.book["symbol"].fillna("").astype(str).str.strip()
+        bad = [x for x in sy if x and not re.fullmatch(r"[A-Z0-9&\-]+\.(NS|BO)", x.upper())]
+        if bad:
+            st.warning("These don't look like NSE/BSE symbols: " + ", ".join(f"**{x}**" for x in bad)
+                       + ". Add `.NS` (NSE) or `.BO` (BSE), e.g. `TATASTEEL.NS`.")
+        lf = {k: v for k, v in ss.get("last_failed", {}).items() if k in set(sy)}
+        if lf:
+            st.warning("Last time these couldn't be loaded: " + "; ".join(f"**{k}**: {v}" for k, v in lf.items()) + ".")
+        if ss.get("_book_msg"):
+            m1, m2 = st.columns([5, 1])
+            m1.success(ss["_book_msg"])
+            if "book_prev" in ss and m2.button("Undo", use_container_width=True):
+                ss.book, ss.book_prev = ss.book_prev, ss.book
+                ss["_book_msg"] = "Previous book restored."
+                st.rerun()
         b1, b2 = st.columns(2)
-        b1.download_button("Download this book (CSV)", ss.book.to_csv(index=False), "loan_book.csv", use_container_width=True)
-        if b2.button("Reset to sample book", use_container_width=True):
+        b1.download_button("Download as CSV", ss.book.to_csv(index=False), "loan_book.csv", use_container_width=True)
+        if b2.button("Restore the starter book", use_container_width=True, help="Replaces the table with the 15-borrower example. You can undo."):
+            ss.book_prev = ss.book.copy()
             ss.book = pd.DataFrame(C.SAMPLE_BOOK, columns=["symbol", "exposure_cr", "tenor_years"])
+            ss["_book_msg"] = "Starter book restored."
             st.rerun()
-        st.caption("Sample exposures are illustrative, not real loans.")
+        st.caption("Loan amounts in the starter book are illustrative, not real loans.")
 
     def slider(label, key, lo, hi, step=1, help_=None, fmt_=None):
         val = st.slider(label, lo, hi, ss[key], step, key=f"w_{key}", help=help_, format=fmt_)
@@ -857,6 +952,8 @@ def page_settings():
         slider("Largest sector, max % of book", "lim_sector", 10, 50)
         slider("Loans on watch or impaired, max % of book", "lim_stage", 5, 50)
         slider("Expected loss, max % of book", "lim_ecl", 0.5, 10.0, 0.5, fmt_="%.1f%%")
+        if t2.open:
+            preview_limits()
     with t3:
         st.markdown("Expected loss is a weighted average of three futures. Set how bad each one is and how likely.")
         c1, c2 = st.columns(2)
@@ -872,6 +969,42 @@ def page_settings():
             slider("Customers pay late: receivables recovered less by %", "s_h", 0, 60)
             slider("Chance of this happening % ", "w_s", 0, 40)
         st.info(f"Base case gets the remaining weight: **{max(0, 100 - ss.w_a - ss.w_s)}%**.")
+        if t3.open:
+            preview_stress()
+
+
+def _scored():
+    df, failed, asof = c_book(book_tuple(), mode(), scen_key())
+    return df, asof
+
+
+def preview_limits():
+    with st.container(border=True):
+        st.markdown("**Effect right now** (also on Overview)")
+        with st.spinner("Re-checking the book…"):
+            df, asof = _scored()
+        if df.empty:
+            st.caption("No borrower scored yet.")
+            return
+        for x in limit_check(summary(df), limits()):
+            lab = "🔴 Breached" if x["breach"] else ("🟡 Close to limit" if x["utilisation"] > 0.8 else "🟢 OK")
+            st.markdown(f"{lab} · {x['limit']}: {x['actual']:.1%} of {x['cap']:.1%} cap")
+        st.caption(f"Data as of {asof}.")
+
+
+def preview_stress():
+    with st.container(border=True):
+        st.markdown("**Effect right now** (also on Overview)")
+        with st.spinner("Re-running the stress test on every borrower…"):
+            df, asof = _scored()
+        if df.empty:
+            st.caption("No borrower scored yet.")
+            return
+        sm_ = summary(df)
+        p1, p2 = st.columns(2)
+        p1.metric("Expected loss (weighted)", f"₹{sm_['ecl_cr']:,.0f} cr", f"{sm_['ecl_pct']:.1%} of book", delta_color="off", delta_arrow="off", border=True)
+        p2.metric("Severe-case loss", f"₹{sm_['ecl_severe_cr']:,.0f} cr", delta_color="off", border=True)
+        st.caption(f"Data as of {asof}.")
 
 
 # =============================================================================== PAGE: method

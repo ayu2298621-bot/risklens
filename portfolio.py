@@ -76,8 +76,8 @@ def limit_check(summ: dict, limits: dict) -> list[dict]:
     rows = [
         ("Single-borrower exposure", summ["max_single_share"], limits["single"], summ["max_single_name"]),
         ("Sector exposure", summ["max_sector_share"], limits["sector"], summ["max_sector_name"]),
-        ("Stage 2 + 3 share of book", summ["stage23_share"], limits["stage23"], ""),
-        ("Expected loss / book", summ["ecl_pct"], limits["ecl"], ""),
+        ("Loans on watch or impaired", summ["stage23_share"], limits["stage23"], ""),
+        ("Expected loss as % of book", summ["ecl_pct"], limits["ecl"], ""),
     ]
     return [{"limit": n, "actual": a, "cap": c, "utilisation": a / c if c else float("nan"),
              "breach": a > c, "driver": d} for n, a, c, d in rows]

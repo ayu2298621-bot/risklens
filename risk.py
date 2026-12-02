@@ -90,19 +90,19 @@ def stage_of(c: Company, y: int, ia_pd: float, prev_ia_pd: float, votes_n: int, 
     # Stage 3 = credit-impaired. Public data cannot see missed payments, so we require hard evidence:
     # negative net worth AND earnings below interest cost, or a reported default.
     if r.get("neg_equity") and ok(r["icr"]) and r["icr"] < 1:
-        why3.append("Negative net worth and recurring EBIT below interest cost")
+        why3.append("Negative net worth, and operating profit does not cover interest")
     if gov.get("defaulted"):
         why3.append("Default / 'D' rating reported")
     if why3:
         return 3, why3
     if ok(ia_pd) and ia_pd > C.STAGE2_PD_ABS:
-        why2.append(f"Integrity-adjusted PD {ia_pd:.1%} above {C.STAGE2_PD_ABS:.0%}")
+        why2.append(f"Default probability {ia_pd:.1%} is above the {C.STAGE2_PD_ABS:.0%} watch line")
     if ok(ia_pd, prev_ia_pd) and ia_pd >= C.STAGE2_PD_MULT * prev_ia_pd and ia_pd - prev_ia_pd >= C.STAGE2_PD_MIN_CHANGE:
-        why2.append(f"PD more than doubled in a year ({prev_ia_pd:.1%} to {ia_pd:.1%})")
+        why2.append(f"Default probability more than doubled in a year ({prev_ia_pd:.1%} to {ia_pd:.1%})")
     if votes_n >= C.STAGE2_DISTRESS_VOTES:
-        why2.append(f"{votes_n} of 5 distress models in danger zone")
+        why2.append(f"{votes_n} of 5 bankruptcy models in the danger zone")
     if integ["fired"].get("m_score") and integ["fired"].get("sloan"):
-        why2.append("Beneish manipulator zone together with high accruals")
+        why2.append("Beneish says manipulation is likely, and profits rely on accruals")
     if integ["fired"]["cfo_gap"]:
         why2.append("Profits without operating cash in 2 of 3 years")
     if gov.get("audit_issue"):
@@ -111,7 +111,7 @@ def stage_of(c: Company, y: int, ia_pd: float, prev_ia_pd: float, votes_n: int, 
         why2.append("Negative net worth")
     icr_prev = year_ratios(c, y - 1)["icr"] if (y - 1) in c.fin.index else NAN
     if ok(r["icr"], icr_prev) and r["icr"] < 1 and icr_prev < 1:
-        why2.append("Recurring EBIT below interest cost for 2 years")
+        why2.append("Operating profit below interest cost for 2 years")
     return (2, why2) if why2 else (1, ["No significant increase in credit risk detected"])
 
 

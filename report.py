@@ -15,7 +15,7 @@ def excel_pack(df: pd.DataFrame, summ: dict, limits: list[dict], watch: pd.DataF
         pd.DataFrame([
             ["Total exposure (Rs cr)", summ["ead_cr"]], ["Expected loss, probability-weighted (Rs cr)", summ["ecl_cr"]],
             ["Expected loss / book", summ["ecl_pct"]], ["Severe-scenario loss (Rs cr)", summ["ecl_severe_cr"]],
-            ["Stage 2+3 share", summ["stage23_share"]], ["HHI borrower", summ["hhi_borrower"]],
+            ["Loans on watch or impaired (share)", summ["stage23_share"]], ["HHI borrower", summ["hhi_borrower"]],
             ["HHI sector", summ["hhi_sector"]], ["Generated", datetime.now().strftime("%d %b %Y %H:%M")],
         ], columns=["Metric", "Value"]).to_excel(xw, sheet_name="Summary", index=False)
         df[[c for c in cols if c in df.columns]].to_excel(xw, sheet_name="Borrowers", index=False)
@@ -41,7 +41,7 @@ def pdf_pack(summ: dict, df: pd.DataFrame, limits: list[dict], watch: pd.DataFra
           Paragraph(f"{datetime.now():%d %b %Y} · Mode: {mode} · Illustrative loan book; public data (Yahoo Finance)", st["Normal"]),
           Spacer(1, 10)]
     kpi = [["Exposure (Rs cr)", f"{summ['ead_cr']:,.0f}"], ["Expected loss (Rs cr)", f"{summ['ecl_cr']:,.1f} ({summ['ecl_pct']:.2%})"],
-           ["Severe-scenario loss (Rs cr)", f"{summ['ecl_severe_cr']:,.1f}"], ["Stage 2+3 share", f"{summ['stage23_share']:.1%}"],
+           ["Severe-scenario loss (Rs cr)", f"{summ['ecl_severe_cr']:,.1f}"], ["Loans on watch or impaired (share)", f"{summ['stage23_share']:.1%}"],
            ["HHI (borrower / sector)", f"{summ['hhi_borrower']:,.0f} / {summ['hhi_sector']:,.0f}"]]
     t = Table(kpi, colWidths=[200, 200])
     t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.3, colors.grey), ("FONTSIZE", (0, 0), (-1, -1), 9)]))
