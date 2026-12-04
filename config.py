@@ -17,7 +17,7 @@ GNP_PRICE_INDEX = 580.0
 FINANCIAL_SECTORS = {"Financial Services"}
 SERVICE_SECTORS = {"Technology", "Communication Services", "Real Estate"}   # Altman Z'' instead of Z
 
-# ---------------- Realisable-value weights (Session 5-6 TACR slide) ----------------
+# ---------------- Realisable-value weights (time-adjusted current ratio weights) ----------------
 REALISABLE = {"cash": 1.00, "receivables": 0.80, "inventory": 0.40}
 PPE_RECOVERY = 0.50          # [ASSUMPTION] for LGD only
 LGD_FLOOR, LGD_CAP = 0.10, 0.90
@@ -29,7 +29,7 @@ INTEGRITY_UPLIFTS = {
     "sloan": (0.3, "Sloan ratio above 10% (accrual-driven profits)"),
     "c_score": (0.3, "Montier C-score 4 or more"),
     "cfo_gap": (0.5, "Negative CFO with positive profit in 2 of last 3 years"),
-    # Benford is shown as an informational 'where to look' flag only (Session 9-10: "Benford is not a
+    # Benford is shown as an informational 'where to look' flag only ("Benford is not a
     # fraud detector"); statement line items are not transaction-level data, so it does not move PD.
     "audit": (0.5, "Qualified/adverse opinion or auditor resignation"),
 }
@@ -47,7 +47,7 @@ SCENARIOS = {
     "Severe": {"weight": 0.10, "ebitda_shock": -0.40, "rate_shock": 0.03, "collection_haircut": 0.20},
 }
 
-# ---------------- Sample loan book (ILLUSTRATIVE exposures, not real loans) ----------------
+# ---------------- Demo portfolio (ILLUSTRATIVE exposures, not real loans) ----------------
 SAMPLE_BOOK = [
     # symbol, exposure Rs crore, remaining tenor (years)
     ("HINDUNILVR.NS", 300, 3), ("ULTRACEMCO.NS", 600, 5), ("TATASTEEL.NS", 900, 5),
@@ -78,6 +78,6 @@ KNOWN_NAMES = {
     "IDEA.NS": ("Vodafone Idea Limited", "Communication Services", "Telecom Services"),
 }
 
-# LLCR proxy (Session 5-6): discount CFO over this many years at the borrower cost of debt (fallback rate)
+# LLCR proxy: discount CFO over this many years at the borrower cost of debt (fallback rate)
 LLCR_YEARS = 5
 LLCR_RATE = 0.09

@@ -1,7 +1,7 @@
-"""EXTENSION (beyond syllabus) models: calibrated PD + implied rating, and market-implied
-distance-to-default. Both are switched off in 'Syllabus only' mode.
+"""India-calibrated models: calibrated PD + implied rating, and market-implied
+distance-to-default. Used when 'Calibrate to Indian default rates' is on.
 
-1. Accounting-implied rating: Altman EM score (= 3.25 + Z'' , Z'' is in Session 7-8) mapped to
+1. Accounting-implied rating: Altman EM score (= 3.25 + Z'') mapped to
    Altman's bond-rating equivalents, then to Indian 1-year default rates (CARE Ratings long-run
    average FY2012-2022; AAA/AA pooled so rates rise monotonically).
 2. Market-implied PD: Merton / KMV-style distance-to-default from live market cap and equity

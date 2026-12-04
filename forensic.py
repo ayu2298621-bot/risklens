@@ -1,4 +1,4 @@
-"""Forensic and distress models (Sessions 7-14) and the professor's early-warning signals."""
+"""Forensic and distress models and early-warning signals."""
 from __future__ import annotations
 
 import math
@@ -122,7 +122,7 @@ def benford(c: Company, upto: int | None = None) -> dict:
 
 # ------------------------------------------------------------------ REM proxies ---
 def rem(c: Company, y: int) -> dict:
-    """Simplified Roychowdhury proxies vs the company's own prior-year average (Session 11-12):
+    """Simplified Roychowdhury proxies vs the company's own prior-year average:
     Ab_CFO, Ab_PROD (COGS + change in inventory), Ab_DISX (SG&A + R&D), each scaled by lagged assets.
     Aggregate REM = -Ab_CFO + Ab_PROD - Ab_DISX (slide formula). Positive = income-increasing."""
     f = c.fin
@@ -141,7 +141,7 @@ def rem(c: Company, y: int) -> dict:
     return {"ab_cfo": ab["cfo"], "ab_prod": ab["prod"], "ab_disx": ab["disx"], "aggregate": agg}
 
 
-# ------------------------------------------------------------------ Professor's signals ---
+# ------------------------------------------------------------------ Early-warning signals ---
 def velocity(c: Company, y: int) -> dict:
     """Behavioral Velocity Score: excess growth of debt / receivables / inventory / other income
     over revenue growth this year (percentage points)."""
@@ -194,7 +194,7 @@ def distress(c: Company, y: int, fin_row: pd.Series | None = None, prev_row: pd.
         x4 = div(mve, tl)
         z = 1.2 * x1 + 1.4 * x2 + 3.3 * x3 + 0.6 * x4 + 1.0 * x5 if ok(x1, x2, x3, x4, x5) else NAN
         o["altman"], o["altman_model"], o["altman_zone"] = z, "Z (manufacturing, market value)", _zone(z, 2.99, 1.81)
-    # Altman Z' (private-firm version, book equity) shown for every borrower (Session 7-8)
+    # Altman Z' (private-firm version, book equity) shown for every borrower
     x4b = div(a.equity, tl)
     zp = 0.717 * x1 + 0.847 * x2 + 3.107 * x3 + 0.420 * x4b + 0.998 * x5 if ok(x1, x2, x3, x4b, x5) else NAN
     o["altman_zp"], o["altman_zp_zone"] = zp, _zone(zp, 2.90, 1.23)

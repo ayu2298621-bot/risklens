@@ -1,6 +1,6 @@
-"""Panel-data model lab (Sessions 15-20): Pooled OLS, Fixed Effects, Random Effects,
+"""Panel-data model lab: Pooled OLS, Fixed Effects, Random Effects,
 F-test, Breusch-Pagan LM test, Hausman test and VIF, written with numpy/scipy so the
-steps match the slides (no black-box library)."""
+every step is transparent (no black-box library)."""
 from __future__ import annotations
 
 import math
@@ -148,7 +148,7 @@ def run(df: pd.DataFrame, y: str, xs: list[str]) -> dict:
     H = abs(H)
     pH = 1 - stats.chi2.cdf(H, k)
 
-    # decision flow from Sessions 17-19
+    # decision flow: F-test, Breusch-Pagan LM, Hausman
     fe_vs_pooled = pF < 0.05
     re_vs_pooled = pLM < 0.05 if pLM == pLM else False
     if fe_vs_pooled and re_vs_pooled:

@@ -38,7 +38,7 @@ def pdf_pack(summ: dict, df: pd.DataFrame, limits: list[dict], watch: pd.DataFra
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=36, rightMargin=36, topMargin=36, bottomMargin=36)
     st = getSampleStyleSheet()
     el = [Paragraph("RiskLens - Risk Management Committee pack", st["Title"]),
-          Paragraph(f"{datetime.now():%d %b %Y} · Mode: {mode} · Illustrative loan book; public data (Yahoo Finance)", st["Normal"]),
+          Paragraph(f"{datetime.now():%d %b %Y} · Model: {'India-calibrated' if mode == 'extended' else 'Standard models'} · Demo portfolio (illustrative exposures); public data (Yahoo Finance)", st["Normal"]),
           Spacer(1, 10)]
     kpi = [["Exposure (Rs cr)", f"{summ['ead_cr']:,.0f}"], ["Expected loss (Rs cr)", f"{summ['ecl_cr']:,.1f} ({summ['ecl_pct']:.2%})"],
            ["Severe-scenario loss (Rs cr)", f"{summ['ecl_severe_cr']:,.1f}"], ["Loans on watch or impaired (share)", f"{summ['stage23_share']:.1%}"],
@@ -71,6 +71,6 @@ def pdf_pack(summ: dict, df: pd.DataFrame, limits: list[dict], watch: pd.DataFra
         for para in briefing.replace("**", "").split("\n"):
             if para.strip():
                 el.append(Paragraph(para.strip().lstrip("*- ").replace("&", "&amp;"), st["BodyText"]))
-    el += [Spacer(1, 12), Paragraph("Signals for investigation, not proof of wrongdoing. Exposures are illustrative.", st["Italic"])]
+    el += [Spacer(1, 12), Paragraph("Signals for investigation, not proof of wrongdoing. Demo portfolio: exposures are illustrative.", st["Italic"])]
     doc.build(el)
     return buf.getvalue()

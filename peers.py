@@ -1,4 +1,4 @@
-"""Peer comparison + Peer Group Anomaly Index (professor's signal, Session 11-12) and the
+"""Peer comparison + Peer Group Anomaly Index (early-warning signal) and the
 peer-relative PD trigger."""
 from __future__ import annotations
 

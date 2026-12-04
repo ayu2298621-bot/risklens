@@ -1,5 +1,5 @@
-"""RiskLens - integrity-adjusted credit-loss monitor for a bank's risk manager.
-FSAFA 'Working with AI' project.  Run:  streamlit run app.py"""
+"""RiskLens - integrity-adjusted credit-loss monitor for bank risk managers.
+Run:  streamlit run app.py"""
 from __future__ import annotations
 
 import json
@@ -65,26 +65,27 @@ def chip(text, kind="syl"):
 
 
 GLOSS = {
-    "Expected loss": "The amount we expect to lose on average = chance of default × share of the loan lost if it defaults × amount lent. "
-                     "Session 1-2: a risk manager asks 'How much can we lose?' → default rate × loss rate.",
-    "Default probability": "Chance the borrower defaults in the next 12 months. RiskLens starts from course models (Ohlson, Zmijewski) "
+    "Expected loss": "The amount we expect to lose on average = chance of default × share of the loan lost if it defaults × amount lent, "
+                     "weighted across the base, adverse and severe scenarios.",
+    "Default probability": "Chance the borrower defaults in the next 12 months. RiskLens starts from statistical default models (Ohlson, Zmijewski) "
                            "and raises it when forensic checks say the accounts may flatter the company (integrity multiplier).",
-    "Integrity multiplier": "Our new metric. Default models trust the financial statements; if Beneish, Sloan, Montier or cash-flow "
+    "Integrity multiplier": "RiskLens' own measure. Default models trust the financial statements; if Beneish, Sloan, Montier or cash-flow "
                             "checks say the statements look managed, the default probability is multiplied up (1.0 = no concern).",
     "Loss given default": "Share of the loan we would lose if the borrower defaults, after selling what it owns: cash 100%, "
-                          "receivables 80%, inventory 40%, plant 50% (Session 5-6 realisable-value weights).",
+                          "receivables 80%, inventory 40%, plant 50% (realisable values in a forced sale).",
     "Stage / risk class": "1 = performing normally · 2 = credit risk has risen, watch closely · 3 = impaired (losses likely). "
-                          "Extensions mode uses RBI's Expected Credit Loss stage names.",
+                          "India-calibrated mode uses RBI's Expected Credit Loss stage names.",
     "Severe scenario": "What the loss becomes if profits fall sharply and interest rates rise (set in Loan book & settings).",
-    "Tail loss": "Beyond syllabus. The loss the book would exceed in only 1 year out of 100, from 20,000 simulated years in which "
+    "Tail loss": "The loss the book would exceed in only 1 year out of 100, from 20,000 simulated years in which "
                  "defaults can cluster in a downturn (one-factor model with Basel asset correlation).",
     "Limit breach": "A risk-appetite cap the bank set for itself (e.g. no sector above 30% of the book) has been crossed.",
-    "Beneish M-score": "Earnings-manipulation score from 8 ratios; above −2.22 = likely manipulator zone (Session 7-8).",
-    "Sloan ratio": "Share of profit not backed by cash, scaled by assets; above 10% = risky (Session 7-8).",
-    "Altman / Ohlson / Zmijewski": "Bankruptcy-prediction models from the course (Sessions 7-12).",
+    "Beneish M-score": "Earnings-manipulation score from 8 ratios; above −2.22 = likely manipulator zone (Beneish, 1999).",
+    "Sloan ratio": "Share of profit not backed by cash, scaled by assets; above 10% = risky (Sloan, 1996).",
+    "Altman / Ohlson / Zmijewski": "Published bankruptcy-prediction models (1968, 1980, 1984) built on financial ratios.",
     "Benford's law": "Tests whether first digits of reported numbers follow the natural pattern; flags where to look, not proof.",
     "DSCR": "Debt-service coverage: can operating cash earnings pay this year's interest and principal? Below 1.0x = no.",
 }
+MODE_NAME = {"syllabus": "Standard models", "extended": "India-calibrated"}
 STAGE_TXT = {"extended": {1: "Stage 1 · Performing", 2: "Stage 2 · Watch", 3: "Stage 3 · Impaired"},
              "syllabus": {1: "Class 1 · Performing", 2: "Class 2 · Watch", 3: "Class 3 · Impaired"}}
 
@@ -247,11 +248,12 @@ KEY = ai.get_key()
 # =============================================================================== sidebar (global)
 with st.sidebar:
     st.markdown("## 🛡️ RiskLens")
-    st.caption("Credit-loss monitor for a bank's **risk manager**. One question: *How much can we lose?*")
-    st.toggle("Add beyond-syllabus models", key="ext",
-              help="Off: only models taught in FSAFA. On: adds a calibrated default probability and implied rating, the "
-                   "Merton market model, RBI-style ECL stages, a concentration index and the AI news scan.")
-    st.markdown(chip("Syllabus + extensions", "ext") if ss.ext else chip("Syllabus only"), unsafe_allow_html=True)
+    st.caption("Portfolio credit-risk monitor for bank risk managers: **how much can we lose, where, and what do we do about it?**")
+    st.toggle("Calibrate to Indian default rates", key="ext",
+              help="Off (standard models): default probability from the Ohlson and Zmijewski statistical models; status as risk class 1/2/3. "
+                   "On (India-calibrated): an implied rating from the Altman EM-score and the Merton market model, mapped to Indian "
+                   "rating-agency default rates, with RBI expected-credit-loss stages and lifetime loss for stages 2 and 3.")
+    st.markdown(chip(MODE_NAME["extended"], "ext") if ss.ext else chip(MODE_NAME["syllabus"]), unsafe_allow_html=True)
     st.caption("Changes default probabilities, statuses and expected loss on every page.")
     if not ss.guide:
         if st.button("Show the how-to guide", use_container_width=True, help="Brings the 4-step guide back to the top of Overview"):
@@ -263,7 +265,7 @@ with st.sidebar:
         with st.popover(k, use_container_width=True):
             st.write(GLOSS[k])
     st.divider()
-    st.caption("Live data: Yahoo Finance prices and annual statements. Sample loan amounts are illustrative. "
+    st.caption("Data: public annual statements and market prices (Yahoo Finance). Demo portfolio with illustrative loan amounts. "
                "Forensic signals mean *look closer*, not proof of wrongdoing.")
 
 
@@ -372,7 +374,7 @@ def page_overview():
     st.markdown("# How much can we lose on this loan book?")
     lent = float(df["ead_cr"].sum()) if not df.empty else 0.0
     st.markdown(f"<div class='sub'>Risk Management Committee view · {len(df)} borrowers · ₹{lent:,.0f} cr lent · "
-                f"{chip('Syllabus + extensions', 'ext') if ss.ext else chip('Syllabus only')} · data as of {asof}</div>",
+                f"{chip(MODE_NAME['extended'], 'ext') if ss.ext else chip(MODE_NAME['syllabus'])} · data as of {asof}</div>",
                 unsafe_allow_html=True)
     if ss.guide:
         g1, g2 = st.columns([10, 1])
@@ -403,29 +405,19 @@ def page_overview():
     lc = limit_check(sm, limits())
     n_att = int((df["stage"] >= 2).sum())
     n_breach = sum(x["breach"] for x in lc)
-    sim = RL.simulate(df) if ss.ext else None
+    sim = RL.simulate(df)
 
     k1, k2, k3, k4, k5 = st.columns(5)
     k1.metric("Expected loss", f"₹{sm['ecl_cr']:,.0f} cr", f"{sm['ecl_pct']:.1%} of book", delta_color="off", delta_arrow="off",
               border=True, help=GLOSS["Expected loss"])
     k2.metric("Severe-case loss", f"₹{sm['ecl_severe_cr']:,.0f} cr", f"₹{sm['ecl_severe_cr'] - sm['ecl_cr']:,.0f} cr more",
               delta_color="inverse", border=True, help=GLOSS["Severe scenario"])
-    if sim:
-        k3.metric("1-in-100-year loss", f"₹{sim['q99']:,.0f} cr", f"{sim['q99'] / lent:.1%} of book", delta_color="off",
-                  delta_arrow="off", border=True, help=GLOSS["Tail loss"])
-    else:
-        k3.metric("Loans on watch", f"{n_att} of {len(df)}", f"{sm['stage23_share']:.0%} of money lent", delta_color="off",
-                  delta_arrow="off", border=True, help=GLOSS["Stage / risk class"])
+    k3.metric("1-in-100-year loss", f"₹{sim['q99']:,.0f} cr", f"{sim['q99'] / lent:.1%} of book", delta_color="off",
+              delta_arrow="off", border=True, help=GLOSS["Tail loss"])
     k4.metric("Limits breached", f"{n_breach} of {len(lc)}", "within appetite" if not n_breach else "action needed",
               delta_color="normal" if not n_breach else "inverse", border=True, help=GLOSS["Limit breach"])
-    if sim:
-        k5.metric("Loans on watch", f"{n_att} of {len(df)}", f"{sm['stage23_share']:.0%} of money lent", delta_color="off",
-                  delta_arrow="off", border=True, help=GLOSS["Stage / risk class"])
-    else:
-        sh3 = df.nlargest(3, "ecl_cr")["ecl_cr"].sum() / sm["ecl_cr"] if sm["ecl_cr"] else 0
-        k5.metric("Top 3 borrowers", f"{sh3:.0%}", "of expected loss", delta_color="off", delta_arrow="off", border=True,
-                  help="Share of the book's expected loss carried by the three largest contributors. "
-                       "For the 1-in-100-year loss, switch on beyond-syllabus models (sidebar or Risk lab).")
+    k5.metric("Loans on watch", f"{n_att} of {len(df)}", f"{sm['stage23_share']:.0%} of money lent", delta_color="off",
+              delta_arrow="off", border=True, help=GLOSS["Stage / risk class"])
 
     top = df.sort_values("ecl_cr", ascending=False)
     worst = max(lc, key=lambda x: x["utilisation"])
@@ -535,16 +527,12 @@ def page_overview():
                         f"<div style='width:{pct:.0f}%;height:9px;border-radius:5px;background:{colr}'></div></div></div>",
                         unsafe_allow_html=True)
         st.page_link(PAGES["settings"], label="Change the limits", icon="🎯")
-        if ss.ext:
-            st.caption(f"Concentration index (HHI): borrowers {sm['hhi_borrower']:,.0f} · sectors {sm['hhi_sector']:,.0f} "
-                       "(above 2,500 = highly concentrated) — extension")
+        st.caption(f"Concentration index (HHI): borrowers {sm['hhi_borrower']:,.0f} · sectors {sm['hhi_sector']:,.0f} "
+                   "(above 2,500 = highly concentrated)")
         with st.container(border=True):
             st.markdown("**Bad-year view**")
-            if sim:
-                st.markdown(f"In 1 year out of 100 the book could lose **₹{sim['q99']:,.0f} cr**, "
-                            f"{sim['q99'] / max(sim['mean'], 1):.1f}× the average year.")
-            else:
-                st.markdown("See what a 1-in-100 year would cost, and which assumptions move the numbers most.")
+            st.markdown(f"In 1 year out of 100 the book could lose **₹{sim['q99']:,.0f} cr**, "
+                        f"{sim['q99'] / max(sim['mean'], 1):.1f}× the average year. See who drives it and which assumptions matter.")
             st.page_link(PAGES["risklab"], label="Open Risk lab", icon="🧪")
 
     st.markdown("### Borrower register")
@@ -582,7 +570,7 @@ def page_overview():
         ss.watch = new
     pctx = {"mode": md, "book_exposure_cr": round(sm["ead_cr"], 1), "expected_loss_cr": round(sm["ecl_cr"], 1),
             "expected_loss_pct_of_book": round(sm["ecl_pct"], 4), "severe_loss_cr": round(sm["ecl_severe_cr"], 1),
-            **({"one_in_100_year_loss_cr": round(sim["q99"], 1)} if sim else {}),
+            "one_in_100_year_loss_cr": round(sim["q99"], 1),
             "stage_counts": {str(k): int(v) for k, v in sm["stage_count"].items()}, "stage23_share": round(sm["stage23_share"], 4),
             "downgrades": sm["downgrades"],
             "limits": [{k: (round(v, 4) if isinstance(v, float) else v) for k, v in x.items()} for x in lc],
@@ -613,7 +601,7 @@ def page_overview():
                                   "decision": ss.get("decisions", {}).get(s_, dict(zip(df["symbol"], df["action"])).get(s_, "")),
                                   "note": n} for s_, n in ss.watch.items()])
         w_b = max(0, 100 - ss.w_a - ss.w_s)
-        assumptions = {"Mode": md, "Scenario weights base/adverse/severe": f"{w_b}/{ss.w_a}/{ss.w_s}",
+        assumptions = {"Model": MODE_NAME[md], "Scenario weights base/adverse/severe": f"{w_b}/{ss.w_a}/{ss.w_s}",
                        "Adverse": f"EBITDA {ss.a_e}%, +{ss.a_r}bp", "Severe": f"EBITDA {ss.s_e}%, +{ss.s_r}bp, collections -{ss.s_h}%",
                        "Realisable weights": "Cash 100% / Debtors 80% / Stock 40% / PPE 50%",
                        "Integrity uplifts": "; ".join(f"{v[1]} +{v[0]}" for v in C.INTEGRITY_UPLIFTS.values())}
@@ -775,7 +763,7 @@ def page_borrower():
                 for f in a["flags"]:
                     c_ = {"High": CRIT, "Medium": SERIOUS, "Low": WARN}[f["severity"]]
                     st.markdown(f"<div class='flag' style='border-color:{c_}'><b>{f['severity']} · {f['title']}</b><br>"
-                                f"<span class='s'>{f['detail']}</span><br><span class='s'>📚 Like: {f['case']} · 🔎 Check: {f['check']}</span></div>",
+                                f"<span class='s'>{f['detail']}</span><br><span class='s'>📚 Precedent: {f['case']} · 🔎 Check: {f['check']}</span></div>",
                                 unsafe_allow_html=True)
             with R:
                 st.markdown("#### How the default probability was built", help=GLOSS["Integrity multiplier"])
@@ -809,9 +797,9 @@ def page_borrower():
                 rows.append({"Signal": {"green": "🟢 Healthy", "amber": "🟡 Borderline", "red": "🔴 Weak", "grey": "⚪ No rule"}[light(x.key, cur)],
                          "Ratio": x.name,
                              **{f"FY{y}": fmt(rt.loc[x.key, y] if x.key in rt.index else float('nan'), x.fmt) for y in years},
-                             "How it's calculated": x.formula, "Session": x.session})
+                             "How it's calculated": x.formula})
             st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", height=36 * (len(rows) + 1) + 4)
-            st.caption("🟢 healthy · 🟡 borderline · 🔴 weak, using thresholds from the course slides where given. Debt-service ratios use "
+            st.caption("🟢 healthy · 🟡 borderline · 🔴 weak, using standard credit-analysis thresholds. Debt-service ratios use "
                        "recurring earnings (one-off gains removed).")
             st.download_button("Download all ratios (CSV)", rt.to_csv(), f"{sym}_ratios.csv")
 
@@ -852,13 +840,13 @@ def page_borrower():
                     st.plotly_chart(plot_style(fig, 230), width="stretch")
             g1, g2, g3, g4 = st.columns(4)
             g1.metric("Real earnings management", fmt(a["rem"].get("aggregate"), "pct"), "above 0 = profit pushed up", delta_color="off", delta_arrow="off",
-                      border=True, help="−Ab_CFO + Ab_PROD − Ab_DISX vs the company's own history (Session 11-12)")
+                      border=True, help="−Ab_CFO + Ab_PROD − Ab_DISX vs the company's own history")
             g2.metric("Behavioural velocity", fmt(a["velocity"].get("max"), "pct"), f"fastest: {a['velocity'].get('driver') or '–'}",
-                      delta_color="off", delta_arrow="off", border=True, help="How much faster debt/receivables/inventory grew than sales (professor's signal)")
+                      delta_color="off", delta_arrow="off", border=True, help="How much faster debt/receivables/inventory grew than sales (early-warning signal)")
             g3.metric("Cash vs profit (3 yrs)", fmt(a["lpr"], "x"), "below 1 = profit not turning into cash", delta_color="off", delta_arrow="off", border=True,
-                      help="Liquidity-to-Profitability Ratio (professor's signal)")
+                      help="Liquidity-to-Profitability Ratio (early-warning signal)")
             g4.metric("One-off items", fmt(r["one_off_share"], "pct"), "share of pre-tax profit", delta_color="off", delta_arrow="off", border=True,
-                      help="Classification-shifting check (Sessions 1-2, 11-12)")
+                      help="Classification-shifting check: are costs being moved below the operating line?")
 
             st.divider()
             CV.forensic_extras(a, comp, sym)
@@ -867,16 +855,16 @@ def page_borrower():
         if tabs[3].open:
             d = b["distress"]
             st.markdown(f"**{d['votes_n']} of 5 bankruptcy models say 'danger'**")
-            rows = [["Altman " + d["altman_model"], fmt(d["altman"]), d["altman_zone"], "S7-8"],
-                    ["Altman Z' (private-firm, book equity)", fmt(d.get("altman_zp")), d.get("altman_zp_zone", "n/a"), "S7-8"],
-                    ["Ohlson O (2-year default probability)", fmt(d["ohlson_p"], "pct"), "above 50% = danger", "S9-10"],
-                    ["Zmijewski (probability)", fmt(d["zmijewski_p"], "pct"), "above 50% = danger", "S11-12"],
-                    ["Springate", fmt(d["springate"]), "below 0.862 = danger", "S11-12"],
-                    ["Fulmer H", fmt(d["fulmer"]), "below 0 = danger", "S11-12"],
-                    ["Kaplan-Zingales", fmt(d["kz"]), "higher = harder to raise money", "S11-12"]]
-            st.dataframe(pd.DataFrame(rows, columns=["Model", "Value", "Rule", "Session"]), hide_index=True, width="stretch")
+            rows = [["Altman " + d["altman_model"], fmt(d["altman"]), d["altman_zone"], "Altman (1968, 2000)"],
+                    ["Altman Z' (private-firm, book equity)", fmt(d.get("altman_zp")), d.get("altman_zp_zone", "n/a"), "Altman (1983)"],
+                    ["Ohlson O (2-year default probability)", fmt(d["ohlson_p"], "pct"), "above 50% = danger", "Ohlson (1980)"],
+                    ["Zmijewski (probability)", fmt(d["zmijewski_p"], "pct"), "above 50% = danger", "Zmijewski (1984)"],
+                    ["Springate", fmt(d["springate"]), "below 0.862 = danger", "Springate (1978)"],
+                    ["Fulmer H", fmt(d["fulmer"]), "below 0 = danger", "Fulmer (1984)"],
+                    ["Kaplan-Zingales", fmt(d["kz"]), "higher = harder to raise money", "Kaplan & Zingales (1997)"]]
+            st.dataframe(pd.DataFrame(rows, columns=["Model", "Value", "Rule", "Reference"]), hide_index=True, width="stretch")
             if ss.ext and cal:
-                st.markdown("**Calibrated rating** " + chip("extension", "ext"), unsafe_allow_html=True)
+                st.markdown("**Calibrated rating** " + chip("India-calibrated", "ext"), unsafe_allow_html=True)
                 x1, x2, x3 = st.columns(3)
                 x1.metric("Accounting view (Altman EM)", cal["accounting"].get("rating") or "–", f"score {fmt(cal['accounting']['em_score'])}",
                           delta_color="off", delta_arrow="off", border=True)
@@ -948,7 +936,7 @@ def page_borrower():
                                             "outliers": [f"{x['metric']}: {x['verdict']}" for x in an["details"] if x["outlier"]]}
                     p1, p2 = st.columns(2)
                     p1.metric("How unusual vs peers", fmt(an["index"]), "above 1.5 = unusual", delta_color="off", delta_arrow="off", border=True,
-                              help="Peer Group Anomaly Index (professor's signal): average distance from the peer median")
+                              help="Peer Group Anomaly Index (early-warning signal): average distance from the peer median")
                     p2.metric("Default risk vs peers", fmt(an["pd_ratio"], "x"), "2x or more = early warning", delta_color="off", delta_arrow="off", border=True)
                     det = pd.DataFrame(an["details"])
                     if len(det):
@@ -984,10 +972,8 @@ def page_borrower():
                         + (f" · not found: {', '.join(chk['unmatched'])}" if chk["unmatched"] else ""))
             n1, n2 = st.columns(2)
             with n1:
-                st.markdown("#### 📰 News scan " + chip("extension", "ext"), unsafe_allow_html=True)
-                if not ss.ext:
-                    st.caption("Turn on extensions in the sidebar to scan recent news.")
-                elif st.button("Scan recent headlines"):
+                st.markdown("#### 📰 News scan")
+                if st.button("Scan recent headlines"):
                     try:
                         items = ai.fetch_news(sym)
                         lab = ai.classify_news(comp.name, items, KEY) if (items and KEY) else items
@@ -1042,24 +1028,20 @@ def page_risklab():
     md = mode()
     st.markdown("# Risk lab: how bad could it get, and what drives the number?")
     st.markdown("<div class='sub'>A bad-year simulation, the assumptions that move expected loss most, "
-                "and the syllabus models side by side with calibrated ones</div>", unsafe_allow_html=True)
+                "and standard vs India-calibrated default models side by side</div>", unsafe_allow_html=True)
     df, failed, asof, from_snap = get_book(md)
     if from_snap:
         snapshot_note(asof)
     if df.empty:
         st.info("No borrower could be scored yet.")
         return
-    t1, t2, t3 = st.tabs(["🌩 A bad year", "🎚 Which assumptions matter", "⚖ Syllabus vs calibrated"], key="lab", bind="query-params")
+    t1, t2, t3 = st.tabs(["🌩 A bad year", "🎚 Which assumptions matter", "⚖ Standard vs India-calibrated"], key="lab", bind="query-params")
 
     with t1:
         st.markdown("### How much could we lose in a bad year?")
-        if not ss.ext:
-            with st.container(border=True):
-                st.markdown("Expected loss is the **average** year. A risk manager also needs the **bad** year: the loss we would exceed "
-                            "only once in 100 years. This needs a simulation beyond the FSAFA syllabus, so it is behind the "
-                            "beyond-syllabus switch.")
-                st.button("Turn on beyond-syllabus models", type="primary", on_click=lambda: ss.update(ext=True))
-        else:
+        if True:
+            st.caption("Expected loss is the **average** year. This shows the **bad** years: losses from 20,000 simulated years "
+                       "in which defaults can cluster when the economy turns.")
             sim = RL.simulate(df)
             lent = float(df["ead_cr"].sum())
             m1, m2, m3, m4 = st.columns(4)
@@ -1125,7 +1107,7 @@ def page_risklab():
                     "- How strongly borrowers move with the economy follows the **Basel II formula for corporate loans** "
                     "(correlation 12% for risky firms up to 24% for safe ones).\n"
                     "- Loss = loss given default × loan for each borrower that defaults. Exposures and recovery are held fixed.\n"
-                    "- This is the one-factor (Vasicek) model behind Basel capital rules. It is **beyond the FSAFA syllabus**.")
+                    "- This is the one-factor (Vasicek) model behind Basel capital rules.")
 
     with t2:
         st.markdown("### Which assumptions move expected loss most?")
@@ -1163,7 +1145,7 @@ def page_risklab():
                              .rename(columns={"assumption": "Assumption", "kind": "Part of the model"}), hide_index=True, width="stretch")
 
     with t3:
-        st.markdown("### Syllabus models vs calibrated to Indian default rates")
+        st.markdown("### Standard models vs calibrated to Indian default rates")
         other = "extended" if md == "syllabus" else "syllabus"
         dfo, _, _, _ = get_book(other)
         ds, de = (df, dfo) if md == "syllabus" else (dfo, df)
@@ -1172,23 +1154,23 @@ def page_risklab():
         else:
             cmp_ = RL.compare(ds, de)
             a1, a2, a3 = st.columns(3)
-            a1.metric("Expected loss", f"₹{de['ecl_cr'].sum():,.0f} cr", f"syllabus ₹{ds['ecl_cr'].sum():,.0f} cr",
+            a1.metric("Expected loss", f"₹{de['ecl_cr'].sum():,.0f} cr", f"standard ₹{ds['ecl_cr'].sum():,.0f} cr",
                       delta_color="off", delta_arrow="off", border=True)
-            a2.metric("Loans on watch", f"{int((de['stage'] >= 2).sum())} of {len(de)}", f"syllabus {int((ds['stage'] >= 2).sum())} of {len(ds)}",
+            a2.metric("Loans on watch", f"{int((de['stage'] >= 2).sum())} of {len(de)}", f"standard {int((ds['stage'] >= 2).sum())} of {len(ds)}",
                       delta_color="off", delta_arrow="off", border=True)
-            a3.metric("Average default probability", f"{de['ia_pd'].mean():.1%}", f"syllabus {ds['ia_pd'].mean():.1%}",
+            a3.metric("Average default probability", f"{de['ia_pd'].mean():.1%}", f"standard {ds['ia_pd'].mean():.1%}",
                       delta_color="off", delta_arrow="off", border=True)
-            st.caption("Big numbers: calibrated. Small: syllabus only.")
+            st.caption("Big numbers: India-calibrated. Small: standard models.")
             lbl = {1: "🟢 1", 2: "🟡 2", 3: "🔴 3"}
             tbl = pd.DataFrame({"Borrower": cmp_["name"].str.replace(" Limited", "", regex=False), "Lent": cmp_["ead_cr"],
-                                "PD · syllabus": cmp_["ia_pd_s"] * 100, "Class · syllabus": [lbl[int(v)] for v in cmp_["stage_s"]],
-                                "EL · syllabus": cmp_["ecl_cr_s"], "Rating": cmp_["implied_rating"],
+                                "PD · standard": cmp_["ia_pd_s"] * 100, "Class · standard": [lbl[int(v)] for v in cmp_["stage_s"]],
+                                "EL · standard": cmp_["ecl_cr_s"], "Rating": cmp_["implied_rating"],
                                 "PD · calibrated": cmp_["ia_pd_e"] * 100, "Class · calibrated": [lbl[int(v)] for v in cmp_["stage_e"]],
                                 "EL · calibrated": cmp_["ecl_cr_e"]})
             st.dataframe(tbl, hide_index=True, width="stretch", height=36 * (len(tbl) + 1) + 4,
-                         column_config={"PD · syllabus": st.column_config.NumberColumn(format="%.1f%%", help="12-month default probability"),
+                         column_config={"PD · standard": st.column_config.NumberColumn(format="%.1f%%", help="12-month default probability"),
                                         "PD · calibrated": st.column_config.NumberColumn(format="%.1f%%", help="12-month default probability"),
-                                        "EL · syllabus": st.column_config.NumberColumn(format="₹%.1f", help="Expected loss, ₹ crore"),
+                                        "EL · standard": st.column_config.NumberColumn(format="₹%.1f", help="Expected loss, ₹ crore"),
                                         "EL · calibrated": st.column_config.NumberColumn(format="₹%.1f", help="Expected loss, ₹ crore"),
                                         "Rating": st.column_config.TextColumn(help="Implied rating from Altman EM-score and Merton model"),
                                         "Lent": st.column_config.NumberColumn(format="₹%.0f", help="₹ crore")})
@@ -1196,7 +1178,8 @@ def page_risklab():
             st.markdown("**Why they differ.** Ohlson and Zmijewski were estimated on US companies decades ago and read high leverage as "
                         "high risk, so leveraged but well-rated Indian firms come out above the 10% watch line. The calibrated view maps the "
                         "Altman EM-score and the Merton market model to an implied rating, then to Indian rating-agency default rates. "
-                        "Both keep the integrity multiplier. The syllabus view is the default; the calibrated one is a beyond-syllabus check.")
+                        "Both keep the integrity multiplier. Use the standard view as the conservative early-warning screen and the calibrated view "
+                        "for provisioning and pricing.")
     finish_live()
 
 
@@ -1223,7 +1206,7 @@ def page_committee():
     top = df.sort_values("ecl_cr", ascending=False)
     n_att = int((df["stage"] >= 2).sum())
     st.markdown(f"## Risk committee note · loan book credit risk")
-    st.markdown(f"<div class='sub'>RiskLens · {'syllabus models + extensions' if ss.ext else 'syllabus models'} · "
+    st.markdown(f"<div class='sub'>RiskLens · {MODE_NAME[md]} · "
                 f"data as of {asof} · prepared {now_ist()}</div>", unsafe_allow_html=True)
     k1, k2, k3, k4 = st.columns(4)
     k1.metric("Expected loss", f"₹{sm['ecl_cr']:,.0f} cr", f"{sm['ecl_pct']:.1%} of ₹{sm['ead_cr']:,.0f} cr lent", delta_color="off",
@@ -1251,7 +1234,7 @@ def page_committee():
         st.markdown("#### AI briefing (numbers checked against the model)")
         st.markdown(ss["pbrief"])
     st.caption("Expected loss = default probability × loss given default × exposure, weighted across base, adverse and severe scenarios. "
-               "Default probability includes the integrity multiplier (forensic warnings). Loan amounts in the sample book are illustrative.")
+               "Default probability includes the integrity multiplier (forensic warnings). Demo portfolio: loan amounts are illustrative.")
     finish_live()
 
 
@@ -1263,8 +1246,8 @@ def _stars(p):
 def page_models():
     import panel as P
     st.title("Model lab: what drives a borrower's leverage?")
-    st.markdown(f"<div class='sub'>Sessions 15-20 · the Session 20 question: <i>identify what drives a company's Debt-to-Equity ratio "
-                f"so the bank can assess financing behaviour</i> · panel of every firm-year in the loan book</div>", unsafe_allow_html=True)
+    st.markdown("<div class='sub'>Which fundamentals explain how much a company borrows, and who borrows more than its fundamentals "
+                "justify? Panel regression on every borrower-year in the portfolio.</div>", unsafe_allow_html=True)
     syms = tuple(ss.book.dropna()["symbol"].tolist())
     with st.status(f"Loading statements for {len(syms)} borrowers…", expanded=False) as stt:
         comps = {}
@@ -1308,7 +1291,7 @@ def page_models():
              for k, v in vf.items()]
     cA, cB = st.columns([1.2, 1])
     cA.dataframe(pd.DataFrame(vrows), hide_index=True, width="stretch")
-    cB.info("VIF asks whether two drivers are 'giving the same signal' (Session 15-16). Putting Debt/Equity and another leverage "
+    cB.info("VIF asks whether two drivers are 'giving the same signal' . Putting Debt/Equity and another leverage "
             "ratio in one model is the classic mistake. Above 10 is a problem.")
 
     st.markdown("##### Step 3 · Three ways to estimate it")
@@ -1323,7 +1306,7 @@ def page_models():
                "(SAIL vs JSW); Random effects treats firm differences as random draws. "
                f"Pooled R² {res['r2_pooled']:.2f} · within R² (FE) {res['r2_within']:.2f}.")
 
-    st.markdown("##### Step 4 · Which model should we trust? (Sessions 17-19)")
+    st.markdown("##### Step 4 · Which model should we trust?")
     F, pF, d1, d2 = res["tests"]["F"]
     LM, pLM = res["tests"]["LM"]
     H, pH, k_ = res["tests"]["Hausman"]
@@ -1335,7 +1318,7 @@ def page_models():
         ["Hausman", "Are firm differences correlated with the drivers?", "Fixed vs Random effects", f"χ²({k_}) = {H:.2f}", f"{pH:.3f}",
          "Correlated → RE is biased, use FE" if pH < 0.05 else "Not correlated → RE is consistent and more efficient"],
     ]
-    st.dataframe(pd.DataFrame(trows, columns=["Test", "Question (from the slides)", "Compares", "Statistic", "p-value", "Decision at 5%"]),
+    st.dataframe(pd.DataFrame(trows, columns=["Test", "Question it answers", "Compares", "Statistic", "p-value", "Decision at 5%"]),
                  hide_index=True, width="stretch")
 
     fin = res["final"]
@@ -1418,12 +1401,12 @@ def page_settings():
                 st.rerun()
         b1, b2 = st.columns(2)
         b1.download_button("Download as CSV", ss.book.to_csv(index=False), "loan_book.csv", use_container_width=True)
-        if b2.button("Restore the starter book", use_container_width=True, help="Replaces the table with the 15-borrower example. You can undo."):
+        if b2.button("Restore the demo portfolio", use_container_width=True, help="Replaces the table with the 15-borrower demo portfolio. You can undo."):
             ss.book_prev = ss.book.copy()
             ss.book = pd.DataFrame(C.SAMPLE_BOOK, columns=["symbol", "exposure_cr", "tenor_years"])
-            ss["_book_msg"] = "Starter book restored."
+            ss["_book_msg"] = "Demo portfolio restored."
             st.rerun()
-        st.caption("Loan amounts in the starter book are illustrative, not real loans.")
+        st.caption("Loan amounts in the demo portfolio are illustrative, not real loans.")
 
     def slider(label, key, lo, hi, step=1, help_=None, fmt_=None):
         val = st.slider(label, lo, hi, ss[key], step, key=f"w_{key}", help=help_, format=fmt_)
@@ -1492,64 +1475,56 @@ def preview_stress():
 
 # =============================================================================== PAGE: method
 def page_method():
-    st.markdown("# How RiskLens works")
-    st.markdown("<div class='sub'>Every number traces back to the FSAFA course. Extensions beyond the syllabus are clearly labelled and switchable.</div>",
+    st.markdown("# Methodology")
+    st.markdown("<div class='sub'>How every number is calculated, the assumptions behind it, and how the models were validated.</div>",
                 unsafe_allow_html=True)
     st.markdown("""
-#### The chain, in one line
-**Ratios** (liquidity, solvency, DuPont, earnings quality, growth) → **forensic checks** (Beneish, Montier, Piotroski, Benford, Sloan, REM,
-professor's signals) → **bankruptcy models** (Altman, Ohlson, Zmijewski, Springate, Fulmer, KZ) → **default probability** ×
-**integrity multiplier** → × **loss if default** (realisable values) × **amount lent** = **expected loss** → status → action.
+#### The calculation chain
+**Financial statements** → **54 ratios** (liquidity, solvency, profitability, earnings quality, growth, market) →
+**forensic checks** (Beneish, Sloan, Montier, Piotroski, Benford, real earnings management, early-warning signals) →
+**bankruptcy models** (Altman, Ohlson, Zmijewski, Springate, Fulmer, Kaplan-Zingales) → **default probability** ×
+**integrity multiplier** → × **loss given default** (realisable asset values) × **exposure** = **expected loss** →
+status → recommended action and covenants. Each loan is also re-scored under adverse and severe scenarios, and the whole
+portfolio is simulated over 20,000 years for the bad-year (tail) loss.
 """)
-    st.markdown("#### Where each class session shows up")
-    cov = [
-        ["1-2", "Role table (numbers that matter), DuPont & modified DuPont, core vs one-off profit, red-flag table, EPS growth",
-         "Borrower → Summary (role cards), Ratios (DuPont), Red flags"],
-        ["3-4", "Current, quick, cash ratios, DIR, working-capital days, CCE (CFO/EBITDA), FCF, burn rate & runway, debt & equity ratios",
-         "Borrower → Ratios (Liquidity, Solvency)"],
-        ["5-6", "7-step liquidity diagnostic, TACR (realisable weights), DSCR, LLCR, interest coverage, debt sizing",
-         "Borrower → Ratios (7-step table), Covenants, Loss if default"],
-        ["7-8", "Sloan, balance-sheet & cash-flow accruals, Beneish M, Montier C, Piotroski F, Altman Z/Z'/Z'', fraud triangle, "
-                "advance-to-revenue, purchase-to-inventory (Coffee Day)", "Borrower → Forensic checks, Default models"],
-        ["9-10", "Ohlson O (probability), FFO/TL, Benford's law, forensic scores for analysts",
-         "Borrower → Default models, Forensic checks; base default probability"],
-        ["11-12", "Zmijewski, Springate, Fulmer, KZ; IGR & SGR; market ratios (P/E, PEG, PEGY); Behavioural Velocity, Peer Group "
-                  "Anomaly Index, Liquidity-to-Profitability, Collateral Propensity Score; real earnings management",
-         "Default models, Ratios (Growth, Market), Forensic checks, Peers"],
-        ["15-16", "P/OCF; multicollinearity & VIF; regression discontinuity / difference-in-differences (policy effects)",
-         "Ratios (Market), Model lab (VIF)"],
-        ["17-19", "Pooled OLS, fixed effects, random effects; F-test, Breusch-Pagan LM, Hausman", "Model lab"],
-        ["20", "Model development: what drives a firm's Debt-to-Equity", "Model lab (leverage drivers, over-borrowers)"],
-        ["Project", "Testing a model's assumptions; back-testing without look-ahead", "Risk lab (which assumptions matter), Borrower → Time machine"],
-    ]
-    st.markdown("| Session | What was taught | Where in RiskLens |\n|---|---|---|\n" +
-                "\n".join(f"| {a_} | {b_} | {c_} |" for a_, b_, c_ in cov))
-    st.caption("RDD and difference-in-differences need a policy event and a control group, so they are discussed in the report rather than "
-               "run on a single loan book.")
     c1, c2 = st.columns(2)
     with c1:
         st.markdown("#### What each status means")
         st.markdown("🟢 **Performing**: no significant rise in credit risk.  \n🟡 **Watch**: default probability above 10%, doubled in a year, "
-                    "3+ bankruptcy models in danger, serious forensic combination, negative net worth or 2 years of earnings below interest.  \n"
+                    "3+ bankruptcy models in distress, a serious forensic combination, negative net worth or 2 years of earnings below interest.  \n"
                     "🔴 **Impaired**: negative net worth *and* earnings below interest, or a reported default.")
-        st.markdown("#### The integrity multiplier (new metric)")
+        st.markdown("#### The integrity multiplier")
+        st.caption("Default models trust the accounts. When forensic tests suggest the accounts flatter the borrower, its default "
+                   "probability is multiplied up: 1 + the uplifts below.")
         st.dataframe(pd.DataFrame([{"Forensic evidence": v[1], "Adds": f"+{v[0]}"} for v in C.INTEGRITY_UPLIFTS.values()]),
                      hide_index=True, width="stretch")
-        st.caption("Benford's law is shown but does not change the score: reported line items aren't transaction data (Session 9-10).")
+        st.caption("Benford's law is shown but does not change the score: reported line items are not transaction data, so a deviation "
+                   "says where to look, not that something is wrong.")
     with c2:
-        st.markdown("#### Syllabus only vs extensions")
-        st.dataframe(pd.DataFrame([
-            ["Default probability", "Average of Ohlson & Zmijewski", "Altman EM-score rating blended with Merton market model → Indian default rates"],
-            ["Status", "Risk class 1/2/3", "RBI Expected Credit Loss Stage 1/2/3 with lifetime loss for Stage 2/3"],
-            ["Concentration", "Limit utilisation", "+ HHI index"],
-            ["AI", "Committee note, briefing, report reader, chat", "+ news sentiment scan"],
-            ["Bad-year loss", "Severe scenario (EBITDA −40%, rates +300bp)", "+ 1-in-100-year loss from 20,000 simulated years (Basel one-factor model)"],
-        ], columns=["Item", "Syllabus only", "With extensions"]), hide_index=True, width="stretch")
-        st.markdown("#### Key assumptions")
-        st.markdown(f"Risk-free rate {C.RISK_FREE_RATE:.2%} · equity risk premium {C.EQUITY_RISK_PREMIUM:.2%} · realisable values: cash 100%, "
-                    "debtors 80%, stock 40%, plant 50% · loss if default bounded 10-90% · Indian 1-yr default rates (extension): "
-                    + ", ".join(f"{k} {v:.1%}" for k, v in DEFAULT_RATE.items() if k != "D")
-                    + " · distance-to-default bands: " + ", ".join(f"≥{lo:g} {r}" for lo, r in DD_BANDS[:-1]))
+        st.markdown("#### Model options")
+        st.markdown("| | Standard models (default) | India-calibrated |\n|---|---|---|\n"
+                    "| **Default probability** | Average of Ohlson (12-month) and Zmijewski | Implied rating from Altman EM-score and "
+                    "Merton model → Indian rating-agency default rates |\n"
+                    "| **Status** | Risk class 1/2/3 | RBI expected-credit-loss stage 1/2/3, lifetime loss for stages 2 and 3 |\n"
+                    "| **Best used for** | Conservative early-warning screen | Provisioning and pricing |")
+        st.caption("Always on in both: integrity multiplier, stress scenarios, bad-year simulation, concentration index, AI tools.")
+        st.markdown("#### Validation")
+        st.markdown("- **Reconciled** line by line to an independent spreadsheet rebuild with live formulas: 110 of 110 checks match.\n"
+                    "- **Back-tested** without look-ahead: Gensol Engineering is flagged from its FY2023 accounts, before SEBI's "
+                    "April 2025 interim order; Rajesh Exports moves to watch as its default probability more than doubles.\n"
+                    "- **AI outputs** are checked number by number against the model before they are shown.\n"
+                    "- **Sensitivity** of expected loss to every assumption is shown in Risk lab.")
+    st.markdown("#### Key assumptions")
+    st.markdown(f"Realisable values in default: cash 100%, receivables 80%, inventory 40%, plant 50% · loss given default bounded "
+                f"10-90% · scenario weights base 60% / adverse 30% / severe 10% (editable) · risk-free rate {C.RISK_FREE_RATE:.2%} · "
+                f"equity risk premium {C.EQUITY_RISK_PREMIUM:.2%} · Indian 1-year default rates (India-calibrated): "
+                + ", ".join(f"{k} {v:.1%}" for k, v in DEFAULT_RATE.items() if k != "D")
+                + " · distance-to-default bands: " + ", ".join(f"≥{lo:g} {r}" for lo, r in DD_BANDS[:-1])
+                + " · tail simulation: one-factor model with Basel II corporate asset correlation.")
+    st.markdown("#### Data and scope")
+    st.markdown("Public annual statements and market prices for any NSE or BSE listed company (Yahoo Finance), refreshed every 30 minutes. "
+                "Non-financial companies only: banks, NBFCs and insurers need different models. Recurring (normalised) earnings are used "
+                "for debt service and default models, so one-off gains do not flatter coverage.")
     st.markdown("#### Glossary")
     st.dataframe(pd.DataFrame(list(GLOSS.items()), columns=["Term", "Meaning"]), hide_index=True, width="stretch")
 
@@ -1562,6 +1537,6 @@ PAGES = {
     "risklab": st.Page(page_risklab, title="Risk lab", icon="🧪", url_path="risklab"),
     "models": st.Page(page_models, title="Model lab", icon="🧮", url_path="models"),
     "committee": st.Page(page_committee, title="Committee view", icon="🖨", url_path="committee", visibility="hidden"),
-    "method": st.Page(page_method, title="How it works", icon="📘", url_path="method"),
+    "method": st.Page(page_method, title="Methodology", icon="📘", url_path="method"),
 }
 st.navigation(list(PAGES.values()), position="top").run()

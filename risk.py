@@ -26,7 +26,7 @@ def _pd_1y(d: dict) -> tuple[float, dict]:
 
 
 def base_pd(c: Company, y: int, row, mode: str) -> tuple[float, dict]:
-    """Syllabus mode: Ohlson + Zmijewski (Sessions 9-12). Extended mode: calibrated PD
+    """Standard mode: Ohlson + Zmijewski. India-calibrated mode: calibrated PD
     (Altman EM-score implied rating -> Indian default rates, blended with Merton market PD)."""
     d = F.distress(c, y, fin_row=row)
     if mode == "extended":
@@ -129,12 +129,12 @@ def action(stage: int, ia_pd: float, forensic_flags: int) -> str:
 
 def assess(c: Company, ead_cr: float = 100.0, tenor: float = 3.0, governance: dict | None = None,
            year: int | None = None, mode: str = "syllabus", scenarios: dict | None = None) -> dict:
-    """Full borrower assessment. mode = 'syllabus' (course models only) or 'extended'
+    """Full borrower assessment. mode = 'syllabus' (standard models) or 'extended' (India-calibrated)
     (adds calibrated PD, market-implied PD, ECL staging with lifetime PD).
     `year` restricts data to that fiscal year (back-tests, prior-year comparisons)."""
     if c.financial_firm:
         return {"applicable": False, "reason": "Banks/NBFCs/insurers need a different framework "
-                                               "(M-score, Z-score and accrual models do not apply - Session 7-8)."}
+                                               "(M-score, Z-score and accrual models do not apply to lenders and insurers)."}
     cc = c.upto(year) if year else c
     y = int(cc.fin.index.max())
     r = year_ratios(cc, y)
@@ -166,7 +166,7 @@ def assess(c: Company, ead_cr: float = 100.0, tenor: float = 3.0, governance: di
         elif mode == "extended" and stage == 2:
             pdh = 1 - (1 - pd1) ** max(tenor, 1) if ok(pd1) else NAN
         else:
-            pdh = pd1          # syllabus mode: expected loss = 12-month default rate x loss rate x exposure
+            pdh = pd1          # standard mode: expected loss = 12-month default rate x loss rate x exposure
         s_["pd_horizon"] = pdh
         s_["ecl"] = pdh * s_["lgd"] * ead if ok(pdh) else NAN
     ecl = sum(s_["weight"] * s_["ecl"] for s_ in scen.values() if ok(s_["ecl"]))
@@ -184,28 +184,28 @@ def assess(c: Company, ead_cr: float = 100.0, tenor: float = 3.0, governance: di
 
 
 def covenants(r: dict, integ: dict, stage: int) -> list[dict]:
-    """Covenants tied to the borrower's weak ratios (Session 5-8 debt-sizing logic)."""
+    """Covenants tied to the borrower's weak ratios (debt-sizing logic)."""
     out = []
 
     def add(name, test, current, why):
         out.append({"covenant": name, "test": test, "current": current, "why": why})
 
     if ok(r["dscr"]) and r["dscr"] < 1.5:
-        add("Minimum DSCR", ">= 1.20x, tested half-yearly", f"{r['dscr']:.2f}x", "Debt service barely covered (S5-6)")
+        add("Minimum DSCR", ">= 1.20x, tested half-yearly", f"{r['dscr']:.2f}x", "Debt service barely covered")
     if ok(r["debt_ebitda"]) and r["debt_ebitda"] > 3:
         add("Maximum Debt / EBITDA", f"<= {max(3.0, round(r['debt_ebitda'] * 0.9, 1))}x, stepping down 0.5x a year",
-            f"{r['debt_ebitda']:.1f}x", "Leverage above comfort (S5-8)")
+            f"{r['debt_ebitda']:.1f}x", "Leverage above comfort")
     if ok(r["icr"]) and r["icr"] < 3:
-        add("Minimum interest coverage", ">= 2.0x", f"{r['icr']:.2f}x", "Thin interest cover (S5-6)")
+        add("Minimum interest coverage", ">= 2.0x", f"{r['icr']:.2f}x", "Thin interest cover")
     if ok(r["current_ratio"]) and r["current_ratio"] < 1.2:
         add("Minimum current ratio", ">= 1.10x; drawing power against stock & debtors", f"{r['current_ratio']:.2f}x",
-            "Liquidity tight (S3-6)")
+            "Liquidity tight")
     if ok(r["dso"]) and r["dso"] > 90:
         add("Receivable ageing cap", "Debtors > 90 days excluded from drawing power", f"{r['dso']:.0f} days",
-            "Slow collections (S1-2)")
+            "Slow collections")
     if integ["fired"]["m_score"] or integ["fired"]["cfo_gap"] or integ["fired"]["sloan"]:
         add("Forensic information covenant", "Quarterly cash-flow statement + receivable ageing; special audit right",
-            "-", "Earnings-quality flags (S7-12)")
+            "-", "Earnings-quality flags")
     if stage >= 2:
         add("Negative pledge / additional security", "No new secured debt without consent; top-up collateral",
             f"Stage {stage}", "Significant increase in credit risk")
@@ -220,48 +220,48 @@ def red_flags(c, y, r, integ, base, n_forensic) -> list[dict]:
 
     d = base["distress"]
     if r.get("neg_equity"):
-        add("High", "Negative net worth", "Accumulated losses exceed equity capital.", "IL&FS (S1-2, 11-12)",
+        add("High", "Negative net worth", "Accumulated losses exceed equity capital.", "IL&FS",
             "Restructuring plan; promoter support; asset cover")
     if ok(r["dscr"]) and r["dscr"] < 1:
         add("High", "Cannot cover debt service from operations",
             f"DSCR {r['dscr']:.2f}: recurring EBITDA after tax does not cover interest plus current debt.",
-            "Debt sizing / DSCR (S5-6)", "Refinancing plan; repayment schedule")
+            "Debt sizing / DSCR", "Refinancing plan; repayment schedule")
     if d["votes_n"] >= 3:
         add("High", "Distress models agree", f"{d['votes_n']} of 5 models in danger zone: "
             + ", ".join(k for k, v in d["votes"].items() if v) + ".", "IL&FS / Jet Airways", "Liquidity plan; covenant headroom")
     if integ["fired"]["cfo_gap"]:
         add("High", "Profits without cash", "Negative operating cash flow with reported profit in 2 of 3 years.",
-            "Byju's / Kore Digital (S3-4, 5-6)", "Receivable ageing; revenue recognition")
+            "Byju's / Kore Digital", "Receivable ageing; revenue recognition")
     if integ["fired"]["m_score"]:
         b = integ["beneish"]
         drv = sorted(((k, v) for k, v in b["components"].items() if ok(v) and k != "TATA" and v > 1.15), key=lambda t: -t[1])[:3]
         add("High" if integ["fired"]["sloan"] else "Medium", "Beneish M-score in manipulator zone",
             f"M = {b['m']:.2f} (cut-off -2.22). Drivers: " + (", ".join(f"{k} {v:.2f}" for k, v in drv) or "accruals") + ".",
-            "Kore Digital revenue inflation (S3-4)", "Customer concentration; subsidiaries' revenue")
+            "Kore Digital revenue inflation", "Customer concentration; subsidiaries' revenue")
     if ok(r["one_off_share"]) and r["one_off_share"] > 0.25:
         add("Medium", "Profit depends on one-time items", f"One-time items equal {r['one_off_share']:.0%} of pre-tax profit; "
-            "recurring earnings used for debt service and PD.", "Frequent one-time gains (S1-2)", "Nature of exceptional items")
+            "recurring earnings used for debt service and PD.", "Frequent one-time gains", "Nature of exceptional items")
     if integ["fired"]["benford"]:
         bf = integ["benford"]
         add("Low", "Benford first-digit test: unusual digit pattern",
             f"KS {bf['ks']:.3f} above cut-off {bf['cutoff']:.3f} (n = {bf['n']}). Informational only: statement line "
             "items are not transaction data, so this shows where to look, not wrongdoing.",
-            "Benford's law (S9-12)", "Ask for transaction-level ledgers (sales, payments) and re-test")
+            "Benford's law", "Ask for transaction-level ledgers (sales, payments) and re-test")
     if integ["fired"]["c_score"]:
         add("Medium", "Several accounting red flags together",
-            f"Montier C-score {integ['montier']['score']}/6.", "Montier C-score (S9-10)", "Receivables, inventory, depreciation notes")
+            f"Montier C-score {integ['montier']['score']}/6.", "Montier C-score", "Receivables, inventory, depreciation notes")
     v = F.velocity(c, y)
     if ok(v["max"]) and v["max"] > 0.40:
         add("Medium", f"Behavioral velocity spike: {v['driver']}", f"{v['driver']} grew {v['max']:.0%} points faster than revenue.",
-            "Zee / Yes Bank (S11-12)", "Purpose of new borrowing / build-up")
+            "Zee / Yes Bank", "Purpose of new borrowing / build-up")
     if ok(r["debt_ebitda"]) and r["debt_ebitda"] > 5:
-        add("Medium", "High leverage", f"Debt is {r['debt_ebitda']:.1f}x recurring EBITDA.", "Coffee Day debt load (S7-8)",
+        add("Medium", "High leverage", f"Debt is {r['debt_ebitda']:.1f}x recurring EBITDA.", "Coffee Day debt load",
             "Debt maturity profile")
     if ok(r["cce"]) and r["cce"] < 0.4:
         add("Medium", "Weak cash conversion", f"Only {r['cce']:.0%} of EBITDA becomes operating cash (slide: <40% = major concern).",
-            "JPMorgan WC case (S5-6)", "Working-capital build-up")
+            "JPMorgan WC case", "Working-capital build-up")
     if ok(r["growth_gap"]) and r["growth_gap"] > 0.15:
         add("Low", "Growth needs outside money", f"Revenue growth exceeds SGR by {r['growth_gap']:.0%} points.",
-            "IGR / SGR (S11-12)", "Funding plan")
+            "IGR / SGR", "Funding plan")
     order = {"High": 0, "Medium": 1, "Low": 2}
     return sorted(out, key=lambda z: order[z["severity"]])

@@ -1,5 +1,5 @@
-"""Class-framework views for the borrower page: each one reproduces a table or framework
-from the FSAFA slides, filled with the borrower's live numbers."""
+"""Analytical views for the borrower page: stakeholder lens, liquidity diagnostic, DuPont,
+fund-diversion checks and the fraud triangle, filled with the borrower's live numbers."""
 from __future__ import annotations
 
 import math
@@ -34,9 +34,9 @@ def _lt(v, good, bad):
     return "green" if v <= good else ("red" if v >= bad else "amber")
 
 
-# ------------------------------------------------------------------ Session 1-2 role table
+# ------------------------------------------------------------------ stakeholder lens
 def role_lens(a: dict, comp) -> None:
-    """The 'Financial numbers that matter' table from Session 1-2, with this borrower's values."""
+    """What each stakeholder would focus on, with this borrower's values."""
     r, y = a["ratios"], a["year"]
     fin = comp.fin
     row = fin.loc[y]
@@ -61,9 +61,9 @@ def role_lens(a: dict, comp) -> None:
         ("Market Analyst", "What moves the market?", [("P/E", f(r["pe"])), ("EPS growth", f(r["eps_growth"], "pct"))],
          "grey"),
     ]
-    st.markdown("#### What each finance role would look at")
-    st.caption("The 'numbers that matter' table from Session 1-2, filled in for this borrower. RiskLens is built for the "
-               "**Risk Manager**; the other cards show the same company through each role's lens.")
+    st.markdown("#### The same borrower through other lenses")
+    st.caption("The two numbers each stakeholder would look at first. Your view, the **Risk Manager**, is highlighted; the others "
+               "help anticipate how the market, co-lenders and the borrower's investors see the same company.")
     for i in range(0, 8, 4):
         cols = st.columns(4)
         for col, (role, q, nums, lt) in zip(cols, roles[i:i + 4]):
@@ -73,7 +73,7 @@ def role_lens(a: dict, comp) -> None:
             col.markdown(
                 f"<div style='border:{'2px solid #257de0' if me else '1px solid #e2e8f0'};border-top:4px solid {COL[lt]};"
                 f"border-radius:8px;padding:8px 10px;margin-bottom:10px;background:{'#eff6ff' if me else '#fff'};min-height:118px'>"
-                f"<div style='font-weight:600;display:flex;justify-content:space-between'><span>{DOT[lt]} {role}{' · this app' if me else ''}</span>"
+                f"<div style='font-weight:600;display:flex;justify-content:space-between'><span>{DOT[lt]} {role}{' · you' if me else ''}</span>"
                 f"<span style='font-size:0.75em;font-weight:500;color:#475569'>{WORD[lt]}</span></div>"
                 f"<div style='font-size:0.78em;color:#64748b;margin-bottom:4px'>{q}</div>{body}</div>",
                 unsafe_allow_html=True)
@@ -81,7 +81,7 @@ def role_lens(a: dict, comp) -> None:
                "so P/E and EPS growth stand in.")
 
 
-# ------------------------------------------------------------------ Session 5-6 seven steps
+# ------------------------------------------------------------------ seven-step liquidity diagnostic
 STEPS = [
     ("Current ratio", "Does liquidity appear adequate?", "current_ratio", "x"),
     ("Working-capital days", "How many days of sales are blocked?", "wc_days", "days"),
@@ -95,7 +95,7 @@ STEPS = [
 
 def liquidity_diagnostic(a: dict) -> None:
     r = a["ratios"]
-    st.markdown("#### Liquidity diagnostic: the 7 steps from Session 5-6")
+    st.markdown("#### Liquidity diagnostic in 7 steps")
     rows, lts = [], []
     for i, (name, q, key, k) in enumerate(STEPS, 1):
         lt = light(key, r.get(key))
@@ -106,22 +106,22 @@ def liquidity_diagnostic(a: dict) -> None:
     cash_red = sum(1 for x in (lts[2], lts[3], lts[4]) if x == "red")
     if paper and cash_red >= 2:
         msg = ("**Looks liquid on paper, but cash says otherwise.** The current ratio is acceptable, yet the cash-based steps "
-               "are weak. As the slides put it, liquidity is not about reported profit.")
+               "are weak: liquidity is about cash, not reported profit.")
         st.warning(msg)
     elif cash_red >= 2:
         st.error("**Liquidity is weak on both paper and cash measures.** Expect the borrower to ask for more working-capital credit.")
     elif lts[0] == "red" and cash_red == 0:
         st.info("**The current ratio looks weak, but cash generation is fine.** Common in businesses that collect fast "
-                "(the slides' 'industries where current ratio is misleading').")
+                "(typical where customers pay upfront or stock turns fast).")
     else:
         st.success("**Liquidity holds up on both paper and cash measures.**")
 
 
-# ------------------------------------------------------------------ Session 1-2 DuPont
+# ------------------------------------------------------------------ DuPont
 def dupont(a: dict) -> None:
     rt = a["ratio_table"]
     years = list(rt.columns)[-3:]
-    st.markdown("#### DuPont: where does the return on equity come from? (Session 1-2)")
+    st.markdown("#### DuPont: where does the return on equity come from?")
     c1, c2 = st.columns(2)
 
     def tree(keys, labels, title, ks):
@@ -146,7 +146,7 @@ def dupont(a: dict) -> None:
         st.caption(f"⚠ Interest eats {(1 - ib) * 100:.0f}% of operating profit (interest burden {ib:.2f}).")
 
 
-# ------------------------------------------------------------------ Session 7-8 Coffee Day ratios + CPS + Fraud triangle
+# ------------------------------------------------------------------ fund-diversion checks, CPS, fraud triangle
 FACTS = [("rp_adv", "Advances / loans to related parties (₹ cr)"),
          ("purchases", "Purchases booked this year (₹ cr)"),
          ("sec_now", "Secured borrowings, this year (₹ cr)"),
@@ -198,7 +198,7 @@ def forensic_extras(a: dict, comp, sym: str) -> None:
     prev = comp.fin.loc[y - 1] if (y - 1) in comp.fin.index else None
     fx = facts(sym)
     rev_cr = row.revenue / 1e7 if ok(row.revenue) else float("nan")
-    st.markdown("#### Coffee Day checks and Collateral Propensity Score (Sessions 7-8, 11-12)")
+    st.markdown("#### Fund-diversion checks and Collateral Propensity Score")
     n_in = sum(1 for v in fx.values() if ok(v))
     with st.expander(f"Annual-report figures · {n_in} of {len(FACTS)} entered", expanded=n_in == 0):
         facts_inputs(sym)
@@ -208,18 +208,18 @@ def forensic_extras(a: dict, comp, sym: str) -> None:
     if ok(fx["rp_adv"]) and ok(rev_cr) and rev_cr > 0:
         v = fx["rp_adv"] / rev_cr
         lt = _lt(v, 0.10, 0.50)
-        rows.append(["Advance-to-revenue", "Related-party advances / Revenue", f"{v * 100:.0f}%", f"{DOT[lt]} normal 2-10%, above 50% = huge red flag", "S7-8 (CDEL: 83%)"])
+        rows.append(["Advance-to-revenue", "Related-party advances / Revenue", f"{v * 100:.0f}%", f"{DOT[lt]} normal 2-10%, above 50% = huge red flag", "Coffee Day: 83%"])
     else:
-        rows.append(["Advance-to-revenue", "Related-party advances / Revenue", "–", "⚪ needs the annual report figure", "S7-8 (CDEL: 83%)"])
+        rows.append(["Advance-to-revenue", "Related-party advances / Revenue", "–", "⚪ needs the annual report figure", "Coffee Day: 83%"])
     # Purchase-to-inventory
     dinv = (row.inv - prev.inv) / 1e7 if prev is not None and ok(row.inv, ) and ok(prev.inv) else float("nan")
     if ok(fx["purchases"]) and ok(dinv) and dinv > 0:
         v = fx["purchases"] / dinv
         lt = _lt(v, 20, 60)
-        rows.append(["Purchase-to-inventory", "Purchases / Increase in inventory", f"{v:.0f}x", f"{DOT[lt]} purchases should show up in stock or sales", "S7-8 (120x case)"])
+        rows.append(["Purchase-to-inventory", "Purchases / Increase in inventory", f"{v:.0f}x", f"{DOT[lt]} purchases should show up in stock or sales", "Stock-diversion cases"])
     else:
         why = "inventory did not rise this year" if ok(dinv) and dinv <= 0 else "needs purchases from the annual report"
-        rows.append(["Purchase-to-inventory", "Purchases / Increase in inventory", "–", f"⚪ {why}", "S7-8 (120x case)"])
+        rows.append(["Purchase-to-inventory", "Purchases / Increase in inventory", "–", f"⚪ {why}", "Stock-diversion cases"])
     # CPS
     if all(ok(fx[k]) for k in ("sec_now", "sec_prev", "unsec_now", "unsec_prev")) and (fx["sec_now"] + fx["unsec_now"]) > 0 \
             and (fx["sec_prev"] + fx["unsec_prev"]) > 0:
@@ -228,13 +228,13 @@ def forensic_extras(a: dict, comp, sym: str) -> None:
         cps = s_now - s_prev
         lt = "red" if cps < -0.10 else ("amber" if cps < -0.03 else "green")
         rows.append(["Collateral Propensity Score", "Secured share of debt, change vs last year", f"{cps * 100:+.0f} pts ({s_prev * 100:.0f}% → {s_now * 100:.0f}%)",
-                     f"{DOT[lt]} a shift to unsecured debt can mean assets are already pledged", "S11-12 (IL&FS, DHFL)"])
+                     f"{DOT[lt]} a shift to unsecured debt can mean assets are already pledged", "IL&FS, DHFL"])
     else:
-        rows.append(["Collateral Propensity Score", "Secured share of debt, change vs last year", "–", "⚪ needs secured/unsecured split from the annual report", "S11-12 (IL&FS, DHFL)"])
-    st.dataframe(pd.DataFrame(rows, columns=["Check", "Formula", "Value", "Reading", "Session"]), hide_index=True, width="stretch")
+        rows.append(["Collateral Propensity Score", "Secured share of debt, change vs last year", "–", "⚪ needs secured/unsecured split from the annual report", "IL&FS, DHFL"])
+    st.dataframe(pd.DataFrame(rows, columns=["Check", "Formula", "Value", "Reading", "Precedent"]), hide_index=True, width="stretch")
 
     # Fraud triangle
-    st.markdown("#### Fraud triangle (Session 7-8, Coffee Day case)")
+    st.markdown("#### Fraud triangle")
     integ = a["integrity"]
     gov_issue = st.session_state.get(f"gov_a_{sym}", False)
     pressure = [
@@ -268,4 +268,4 @@ def forensic_extras(a: dict, comp, sym: str) -> None:
                      f"<b>{title}</b> · {n} of {len(items)}<div style='font-size:0.78em;color:#64748b;margin-bottom:4px'>{note}</div>{body}</div>",
                      unsafe_allow_html=True)
     st.caption("Rationalisation is a state of mind and can't be measured directly; the third side uses the forensic scores as evidence "
-               "that numbers may already be managed. When all three sides light up, the slides' advice applies: investigate before lending more.")
+               "that numbers may already be managed. When all three sides light up, investigate before lending more.")

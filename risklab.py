@@ -1,5 +1,5 @@
 """Risk lab engine: tail-loss simulation, sensitivity of the new metric, year-by-year history,
-PD waterfall, expected-loss bridge, class transitions and the syllabus-vs-calibrated comparison."""
+PD waterfall, expected-loss bridge, class transitions and the standard-vs-calibrated comparison."""
 from __future__ import annotations
 
 import copy
@@ -16,7 +16,7 @@ from risk import assess
 _LOCK = threading.Lock()   # sensitivity runs patch config constants; one at a time
 
 
-# ------------------------------------------------------------------ tail loss (beyond syllabus)
+# ------------------------------------------------------------------ tail loss
 def basel_rho(p):
     """Basel II IRB asset correlation for corporate exposures (BCBS 2006, para 272)."""
     k = (1 - np.exp(-50 * p)) / (1 - np.exp(-50))

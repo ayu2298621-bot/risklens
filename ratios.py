@@ -1,5 +1,5 @@
 """Ratio engine. Every ratio from methodology section 3, computed for every year, with
-display metadata (formula, course session, traffic-light thresholds)."""
+display metadata (formula, source tag, traffic-light thresholds)."""
 from __future__ import annotations
 
 import math
@@ -38,7 +38,7 @@ class R:
 
 
 REG = [
-    # ---- Liquidity (Sessions 3-6)
+    # ---- Liquidity
     R("current_ratio", "Current ratio", "Liquidity", "Current assets / Current liabilities", "S3-6", "x", 1.5, 1.0),
     R("quick_ratio", "Quick ratio", "Liquidity", "(CA - Inventory) / CL", "S3-6", "x", 1.0, 0.6),
     R("cash_ratio", "Cash ratio", "Liquidity", "Cash & equivalents / CL", "S3-6", "x", 0.5, 0.1),
@@ -54,7 +54,7 @@ REG = [
     R("fcf_margin", "Free cash flow margin", "Liquidity", "(CFO - Capex) / Revenue", "S3-4", "pct", 0.05, 0.0),
     R("burn_rate", "Cash burn per month (if burning)", "Liquidity", "-(CFO - Capex) / 12, Rs cr", "S3-4", "cr", None, None),
     R("runway_months", "Cash runway (if burning cash)", "Liquidity", "Cash / monthly cash burn (CFO+capex<0)", "S3-4", "months", 24, 6),
-    # ---- Solvency & debt service (Sessions 5-8)
+    # ---- Solvency & debt service
     R("debt_equity", "Debt / Equity", "Solvency", "Total debt / Equity", "S5-8", "x", 1.0, 2.5),
     R("debt_ebitda", "Debt / EBITDA (recurring)", "Solvency", "Total debt / recurring EBITDA", "S5-8", "x", 2.5, 5.0),
     R("debt_ratio", "Debt ratio", "Solvency", "Total liabilities / Total assets", "S3-4", "x", 0.5, 0.8),
@@ -65,7 +65,7 @@ REG = [
     R("llcr", "LLCR (5-year proxy)", "Solvency", "PV of CFO over 5 yrs at cost of debt / Total debt", "S5-6", "x", 1.3, 1.0),
     R("ffo_tl", "FFO / Total liabilities", "Solvency", "(PAT + D&A - gain on sale) / TL", "S9-10", "pct", 0.25, 0.05),
     R("toe_spread", "Trading on equity (ROE - ROA)", "Solvency", "ROE - ROA", "S5-6", "pct", None, None),
-    # ---- Profitability & returns (Sessions 1-2, 7-8)
+    # ---- Profitability & returns
     R("ebitda_margin", "EBITDA margin (recurring)", "Profitability", "Recurring EBITDA / Revenue", "S1-2", "pct", 0.15, 0.05),
     R("ebit_margin", "EBIT margin", "Profitability", "EBIT / Revenue", "S1-2", "pct", 0.10, 0.02),
     R("npm", "Net profit margin", "Profitability", "PAT / Revenue", "S1-2", "pct", 0.08, 0.0),
@@ -78,14 +78,14 @@ REG = [
     R("roce", "ROCE", "Profitability", "EBIT / (Equity + Debt)", "S7-8", "pct", 0.15, 0.08),
     R("roic", "ROIC", "Profitability", "NOPAT / Avg (Equity + Debt - Cash)", "S7-8", "pct", 0.15, 0.06),
     R("core_share", "Operating share of PBT", "Profitability", "Operating income / PBT", "S1-2", "pct", 0.85, 0.6),
-    # ---- Earnings quality (Sessions 7-8)
+    # ---- Earnings quality
     R("sloan", "Sloan ratio", "Earnings quality", "(PAT - CFO) / Avg total assets", "S7-8", "pct", 0.05, 0.10),
     R("bs_accrual", "Balance-sheet accrual ratio", "Earnings quality", "Change in NOA / Avg NOA", "S7-8", "pct", 0.10, 0.25),
     R("cf_accrual", "Cash-flow accrual ratio", "Earnings quality", "[PAT - (CFO + CFI)] / Avg NOA", "S7-8", "pct", 0.05, 0.25),
     R("cfo_pat", "CFO / PAT", "Earnings quality", "CFO / PAT", "S7-8", "x", 1.0, 0.5),
     R("ffo_cfo_gap", "FFO not converted to cash", "Earnings quality", "(FFO - CFO) / FFO", "S9-10", "pct", 0.1, 0.5),
     R("one_off_share", "One-time items / PBT", "Earnings quality", "Unusual items / PBT", "S1-2", "pct", 0.05, 0.25),
-    # ---- Growth sustainability (Sessions 11-12)
+    # ---- Growth sustainability
     R("revenue_growth", "Revenue growth", "Growth", "Sales_t / Sales_t-1 - 1", "S11-12", "pct", None, None),
     R("eps_growth", "EPS growth", "Growth", "EPS_t / EPS_t-1 - 1", "S1-2", "pct", None, None),
     R("retention", "Retention ratio", "Growth", "1 - Dividend payout", "S11-12", "pct", None, None),
@@ -202,7 +202,7 @@ def year_ratios(c: Company, y: int) -> dict:
     eps, eps_p = div(a.pat, a.shares), div(g("pat"), g("shares"))
     o["eps"] = eps
     o["eps_growth"] = div(eps, eps_p) - 1 if ok(eps, eps_p) and eps_p > 0 else NAN
-    # Market ratios (Sessions 11-12, 15-16): FY-end price for past years, live price for the latest
+    # Market ratios: FY-end price for past years, live price for the latest
     px = c.market.get("fy_end_price", {}).get(int(y), NAN)
     if not ok(px) and int(y) == int(max(f.index)):
         px = c.market.get("price", NAN)
