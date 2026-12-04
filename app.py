@@ -2,10 +2,14 @@
 FSAFA 'Working with AI' project.  Run:  streamlit run app.py"""
 from __future__ import annotations
 
+import json
 import math
+import os
 import re
+import time
 
 import pandas as pd
+import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
@@ -13,6 +17,7 @@ import ai
 import classviews as CV
 import config as C
 import report
+import risklab as RL
 from calibration import DD_BANDS, DEFAULT_RATE, RATING_ORDER
 from data import fetch, search
 from peers import PEER_RATIOS, anomaly, find_peers, peer_table
@@ -71,6 +76,8 @@ GLOSS = {
     "Stage / risk class": "1 = performing normally · 2 = credit risk has risen, watch closely · 3 = impaired (losses likely). "
                           "Extensions mode uses RBI's Expected Credit Loss stage names.",
     "Severe scenario": "What the loss becomes if profits fall sharply and interest rates rise (set in Loan book & settings).",
+    "Tail loss": "Beyond syllabus. The loss the book would exceed in only 1 year out of 100, from 20,000 simulated years in which "
+                 "defaults can cluster in a downturn (one-factor model with Basel asset correlation).",
     "Limit breach": "A risk-appetite cap the bank set for itself (e.g. no sector above 30% of the book) has been crossed.",
     "Beneish M-score": "Earnings-manipulation score from 8 ratios; above −2.22 = likely manipulator zone (Session 7-8).",
     "Sloan ratio": "Share of profit not backed by cash, scaled by assets; above 10% = risky (Session 7-8).",
@@ -135,6 +142,94 @@ def c_book(book: tuple, mode_: str, sk: tuple):
     scen = {k: dict(zip(["weight", "ebitda_shock", "rate_shock", "collection_haircut"], v)) for k, v in sk}
     df, failed = run_book(list(book), workers=3, mode=mode_, scenarios=scen, fetcher=c_fetch)
     return df.drop(columns=["_company"], errors="ignore"), failed, now_ist()
+
+
+@st.cache_resource
+def _live_ready() -> dict:
+    """Process-wide record of which loan-book scorings are already in the live cache (key -> time)."""
+    return {}
+
+
+@st.cache_data(show_spinner=False)
+def snapshot():
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "snapshot.json")
+    try:
+        return json.load(open(p))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def default_sk():
+    w_a, w_s = 30, 10
+    return (("Base", ((100 - w_a - w_s) / 100, 0.0, 0.0, 0.0)), ("Adverse", (w_a / 100, -20 / 100, 200 / 10000, 0.0)),
+            ("Severe", (w_s / 100, -40 / 100, 300 / 10000, 20 / 100)))
+
+
+def get_book(md=None):
+    """Loan-book scores. Live if already cached in this server; otherwise, for the default book and settings,
+    the bundled snapshot is shown at once and live data is fetched after the page is drawn (finish_live)."""
+    md = md or mode()
+    key = (book_tuple(), md, scen_key())
+    ready = _live_ready()
+    if time.time() - ready.get(key, 0) < 1700:
+        df, failed, asof = c_book(*key)
+        return df, failed, asof, False
+    snap = snapshot()
+    if snap and md in snap["modes"] and key[0] == tuple(tuple(x) for x in snap["book"]) and key[2] == default_sk():
+        m = snap["modes"][md]
+        pend = ss.setdefault("_need_live", [])
+        if key not in pend:
+            pend.append(key)
+        return pd.DataFrame(m["df"]), m["failed"], snap["asof"], True
+    with st.spinner("Scoring every borrower on live data (about a minute the first time)…"):
+        df, failed, asof = c_book(*key)
+    ready[key] = time.time()
+    return df, failed, asof, False
+
+
+def finish_live():
+    """Called at the end of a page: fetch live data for anything shown from the snapshot, then redraw."""
+    pend = ss.pop("_need_live", [])
+    if not pend:
+        return
+    for key in pend:
+        c_book(*key)
+        _live_ready()[key] = time.time()
+    st.rerun()
+
+
+def snapshot_note(asof):
+    st.info(f"Showing saved results from **{asof}** so the page opens instantly. Live data is loading in the background "
+            "(about a minute) and the page will update by itself.", icon="⏳")
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def c_sens(book: tuple, mode_: str, sk: tuple):
+    scen = {k: dict(zip(["weight", "ebitda_shock", "rate_shock", "collection_haircut"], v)) for k, v in sk}
+    comps = {}
+    for s_, _, _ in book:
+        try:
+            comps[s_] = c_fetch(s_)
+        except Exception:  # noqa: BLE001
+            pass
+    return RL.sensitivity(comps, list(book), mode_, scen)
+
+
+def get_sens(md):
+    key = (book_tuple(), md, scen_key())
+    snap = snapshot()
+    if time.time() - _live_ready().get(key, 0) >= 1700 and snap and md in snap["modes"] \
+            and key[0] == tuple(tuple(x) for x in snap["book"]) and key[2] == default_sk():
+        sv = snap["modes"][md]["sens"]
+        return sv["base"], pd.DataFrame(sv["rows"])
+    with st.spinner("Re-running the whole book for each assumption…"):
+        return c_sens(*key)
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def c_history(sym, ead, ten, gov: tuple, mode_: str, sk: tuple):
+    scen = {k: dict(zip(["weight", "ebitda_shock", "rate_shock", "collection_haircut"], v)) for k, v in sk}
+    return RL.history(c_fetch(sym), ead, ten, dict(gov), mode_, scen)
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -273,28 +368,31 @@ def open_borrower(sym):
 # =============================================================================== PAGE: overview
 def page_overview():
     md = mode()
+    df, failed, asof, from_snap = get_book(md)
     st.markdown("# How much can we lose on this loan book?")
-    st.markdown(f"<div class='sub'>Risk Management Committee view · {len(ss.book)} borrowers · "
-                f"{chip('Syllabus + extensions', 'ext') if ss.ext else chip('Syllabus only')}</div>", unsafe_allow_html=True)
+    lent = float(df["ead_cr"].sum()) if not df.empty else 0.0
+    st.markdown(f"<div class='sub'>Risk Management Committee view · {len(df)} borrowers · ₹{lent:,.0f} cr lent · "
+                f"{chip('Syllabus + extensions', 'ext') if ss.ext else chip('Syllabus only')} · data as of {asof}</div>",
+                unsafe_allow_html=True)
     if ss.guide:
         g1, g2 = st.columns([10, 1])
         g1.markdown("<div class='guide'><b>How to use:</b> ① Read the headline numbers and the one-line summary · "
                     "② Act on the borrowers in <b>Needs attention now</b> · ③ Click any row in the register to see the full story · "
-                    "④ Change loans, limits or stress tests in <b>Loan book & settings</b>.</div>", unsafe_allow_html=True)
+                    "④ See bad-year losses and what drives them in <b>Risk lab</b>.</div>", unsafe_allow_html=True)
         if g2.button("Got it", help="Hide this guide"):
             ss.guide = False
             st.rerun()
+    if from_snap:
+        snapshot_note(asof)
 
-    with st.status("Scoring every borrower on live data…", expanded=False) as stt:
-        df, failed, asof = c_book(book_tuple(), md, scen_key())
-        stt.update(label=f"Scored {len(df)} of {len(df) + len(failed)} borrowers on live data · as of {asof}", state="complete")
     ss["last_failed"] = {k: plain_err(v) for k, v in failed.items()}
     if failed:
         w1, w2, w3 = st.columns([6, 1.3, 1.7])
-        w1.warning(f"Couldn't load {len(failed)} borrower(s): " + "; ".join(f"**{k}**: {v}" for k, v in ss["last_failed"].items())
-                   + ". They are left out of every number below.")
+        w1.warning(f"Couldn't load {len(failed)} borrower{'' if len(failed) == 1 else 's'}: "
+                   + "; ".join(f"**{k}**: {v}" for k, v in ss["last_failed"].items()) + ". They are left out of every number below.")
         if w2.button("Try again", use_container_width=True):
             c_book.clear()
+            _live_ready().clear()
             st.rerun()
         w3.page_link(PAGES["settings"], label="Fix symbols", icon="⚙️")
     if df.empty:
@@ -305,25 +403,39 @@ def page_overview():
     lc = limit_check(sm, limits())
     n_att = int((df["stage"] >= 2).sum())
     n_breach = sum(x["breach"] for x in lc)
+    sim = RL.simulate(df) if ss.ext else None
 
     k1, k2, k3, k4, k5 = st.columns(5)
-    k1.metric("Expected loss", f"₹{sm['ecl_cr']:,.0f} cr", f"{sm['ecl_pct']:.1%} of book", delta_color="off", delta_arrow="off", border=True, help=GLOSS["Expected loss"])
-    k2.metric("Severe-case loss", f"₹{sm['ecl_severe_cr']:,.0f} cr",
-              f"₹{sm['ecl_severe_cr'] - sm['ecl_cr']:,.0f} cr more", delta_color="inverse", border=True, help=GLOSS["Severe scenario"])
-    k3.metric("Loans on watch", f"{n_att} of {len(df)}", f"{sm['stage23_share']:.0%} of money lent", delta_color="off", delta_arrow="off",
-              border=True, help=GLOSS["Stage / risk class"])
+    k1.metric("Expected loss", f"₹{sm['ecl_cr']:,.0f} cr", f"{sm['ecl_pct']:.1%} of book", delta_color="off", delta_arrow="off",
+              border=True, help=GLOSS["Expected loss"])
+    k2.metric("Severe-case loss", f"₹{sm['ecl_severe_cr']:,.0f} cr", f"₹{sm['ecl_severe_cr'] - sm['ecl_cr']:,.0f} cr more",
+              delta_color="inverse", border=True, help=GLOSS["Severe scenario"])
+    if sim:
+        k3.metric("1-in-100-year loss", f"₹{sim['q99']:,.0f} cr", f"{sim['q99'] / lent:.1%} of book", delta_color="off",
+                  delta_arrow="off", border=True, help=GLOSS["Tail loss"])
+    else:
+        k3.metric("Loans on watch", f"{n_att} of {len(df)}", f"{sm['stage23_share']:.0%} of money lent", delta_color="off",
+                  delta_arrow="off", border=True, help=GLOSS["Stage / risk class"])
     k4.metric("Limits breached", f"{n_breach} of {len(lc)}", "within appetite" if not n_breach else "action needed",
               delta_color="normal" if not n_breach else "inverse", border=True, help=GLOSS["Limit breach"])
-    k5.metric("Total lent", f"₹{sm['ead_cr']:,.0f} cr", f"{len(df)} borrowers", delta_color="off", delta_arrow="off", border=True)
+    if sim:
+        k5.metric("Loans on watch", f"{n_att} of {len(df)}", f"{sm['stage23_share']:.0%} of money lent", delta_color="off",
+                  delta_arrow="off", border=True, help=GLOSS["Stage / risk class"])
+    else:
+        sh3 = df.nlargest(3, "ecl_cr")["ecl_cr"].sum() / sm["ecl_cr"] if sm["ecl_cr"] else 0
+        k5.metric("Top 3 borrowers", f"{sh3:.0%}", "of expected loss", delta_color="off", delta_arrow="off", border=True,
+                  help="Share of the book's expected loss carried by the three largest contributors. "
+                       "For the 1-in-100-year loss, switch on beyond-syllabus models (sidebar or Risk lab).")
 
     top = df.sort_values("ecl_cr", ascending=False)
-    worst_sector = max(lc, key=lambda x: x["utilisation"])
+    worst = max(lc, key=lambda x: x["utilisation"])
     head_stage = 3 if (df["stage"] == 3).any() else (2 if n_att else 1)
     verdict_box(f"On average this book is expected to lose **₹{sm['ecl_cr']:,.0f} crore ({sm['ecl_pct']:.1%} of money lent)**, "
-                f"rising to ₹{sm['ecl_severe_cr']:,.0f} crore in a severe downturn. "
+                f"rising to ₹{sm['ecl_severe_cr']:,.0f} crore in a severe downturn"
+                + (f" and **₹{sim['q99']:,.0f} crore in a 1-in-100 year**" if sim else "") + ". "
                 f"**{top.iloc[0]['name']}** alone accounts for {top.iloc[0]['ecl_cr'] / sm['ecl_cr']:.0%} of the expected loss. "
-                + (f"{n_breach} of {len(lc)} risk limits are breached; the tightest is *{worst_sector['limit'].lower()}* "
-                   f"({worst_sector['actual']:.0%} vs cap {worst_sector['cap']:.0%})." if n_breach else "All risk limits are within appetite."),
+                + (f"{n_breach} of {len(lc)} risk limits are breached; the tightest is *{worst['limit'].lower()}* "
+                   f"({worst['actual']:.0%} vs cap {worst['cap']:.0%})." if n_breach else "All risk limits are within appetite."),
                 head_stage)
 
     st.markdown("### Needs attention now")
@@ -344,39 +456,103 @@ def page_overview():
                     open_borrower(r["symbol"])
 
     st.write("")
-    c1, c2 = st.columns([1.15, 1])
+    c1, c2 = st.columns([1.25, 1])
     with c1:
-        st.markdown("### Where would the loss come from?")
-        t10 = top.head(10).iloc[::-1]
-        fig = go.Figure(go.Bar(x=t10["ecl_cr"], y=t10["name"].str.replace(" Limited", "", regex=False), orientation="h",
-                               marker_color=[STAGE_COL[s] for s in t10["stage"]],
-                               text=[f"₹{v:,.0f} cr" for v in t10["ecl_cr"]], textposition="outside", cliponaxis=False,
-                               hovertemplate="%{y}<br>Expected loss ₹%{x:,.1f} cr<extra></extra>"))
-        fig.update_xaxes(title="Expected loss (₹ crore)", range=[0, float(t10["ecl_cr"].max()) * 1.25])
-        fig.update_yaxes(automargin=True)
-        st.plotly_chart(plot_style(fig, 380), width="stretch")
-        st.caption(f"Top {len(t10)} of {len(top)} borrowers by expected loss. Colour = status: 🟢 performing · 🟡 watch · 🔴 impaired. "
-                   "Every borrower is in the register below.")
+        st.markdown("### Where does the loss come from?")
+        v1, v2, v3, v4 = st.tabs(["By borrower", "By sector", "Change since last year", "Status moves"])
+        with v1:
+            t10 = top.head(10).iloc[::-1]
+            fig = go.Figure(go.Bar(x=t10["ecl_cr"], y=t10["name"].str.replace(" Limited", "", regex=False), orientation="h",
+                                   marker_color=[STAGE_COL[int(s_)] for s_ in t10["stage"]],
+                                   text=[f"₹{v:,.0f} cr" for v in t10["ecl_cr"]], textposition="outside", cliponaxis=False,
+                                   hovertemplate="%{y}<br>Expected loss ₹%{x:,.1f} cr<extra></extra>"))
+            fig.update_xaxes(title="Expected loss (₹ crore)", range=[0, float(t10["ecl_cr"].max()) * 1.25])
+            fig.update_yaxes(automargin=True)
+            st.plotly_chart(plot_style(fig, 380), width="stretch")
+            top3 = top.head(3)["ecl_cr"].sum() / sm["ecl_cr"]
+            st.caption(f"Top {len(t10)} of {len(top)} borrowers; the top three carry {top3:.0%} of the loss. "
+                       "Colour = status: 🟢 performing · 🟡 watch · 🔴 impaired.")
+        with v2:
+            tm = df.assign(name_s=df["name"].str.replace(" Limited", "", regex=False), loss_rate=df["ecl_cr"] / df["ead_cr"] * 100)
+            fig = px.treemap(tm, path=[px.Constant("Loan book"), "sector", "name_s"], values="ead_cr", color="loss_rate",
+                             color_continuous_scale=[[0, "#e8f5e9"], [0.15, "#fff3cd"], [0.5, "#f18a59"], [1, "#dc3c3d"]],
+                             range_color=[0, max(10.0, float(tm["loss_rate"].quantile(0.9)))],
+                             custom_data=["ecl_cr"])
+            fig.update_traces(texttemplate="<b>%{label}</b><br>₹%{value:,.0f} cr lent", root_color="#f8fafc",
+                              hovertemplate="<b>%{label}</b><br>Lent ₹%{value:,.0f} cr<br>Expected loss rate %{color:.1f}%<extra></extra>")
+            fig.update_layout(coloraxis_colorbar=dict(title="Loss rate %", thickness=10))
+            st.plotly_chart(plot_style(fig, 380), width="stretch")
+            ss_ = sm["sector_share"]
+            big = max(ss_, key=ss_.get)
+            st.caption(f"Box size = money lent, colour = expected loss as % of the loan. Largest sector: **{big}** "
+                       f"({ss_[big]:.0%} of the book, cap {ss.lim_sector}%). Click a sector to zoom in.")
+        with v3:
+            if "prev_ecl_cr" in df and df["prev_ecl_cr"].notna().any():
+                start, steps, end = RL.bridge(df, top=8)
+                chg = end - start
+                st.markdown(f"**₹{start:,.0f} cr → ₹{end:,.0f} cr** ({chg:+,.0f} cr, {chg / start:+.1%}) on the same loans, "
+                            "scored on last year's accounts and then this year's.")
+                sv = list(reversed(steps))
+                fig = go.Figure(go.Bar(x=[v for _, v in sv], y=[n for n, _ in sv], orientation="h",
+                                       marker_color=[CRIT if v > 0 else GOOD for _, v in sv],
+                                       text=[f"{v:+,.1f}" for _, v in sv], textposition="outside", cliponaxis=False,
+                                       hovertemplate="%{y}: %{x:+,.1f} cr<extra></extra>"))
+                m_ = max(abs(v) for _, v in sv) * 1.3
+                fig.add_vline(x=0, line_color="#999999", line_width=1)
+                fig.update_xaxes(title="Change in expected loss (₹ crore)", range=[-m_, m_], zeroline=False)
+                fig.update_yaxes(automargin=True)
+                st.plotly_chart(plot_style(fig, 340), width="stretch")
+                st.caption("🔴 Red: this borrower adds to expected loss compared with last year. 🟢 Green: it reduces it. "
+                           "Largest movers shown; the rest are grouped.")
+            else:
+                st.info("Last year's scores aren't available for this book yet.")
+        with v4:
+            tr = RL.transitions(df)
+            lbl = {1: "Performing", 2: "Watch", 3: "Impaired"}
+            tv = tr.copy()
+            tv.index = [f"was {lbl[i]}" for i in tv.index]
+            tv.columns = [f"now {lbl[c]}" for c in tv.columns]
+            mx_ = max(float(tr.values.max()), 1.0)
+            st.dataframe(tv.style.map(lambda v: f"background-color: rgba(37,125,224,{0.08 + 0.4 * v / mx_:.2f})" if v else ""),
+                         width="stretch")
+            up = int(sum(tr.loc[i, j] for i in tr.index for j in tr.columns if j > i))
+            dn = int(sum(tr.loc[i, j] for i in tr.index for j in tr.columns if j < i))
+            same = int(sum(tr.loc[i, i] for i in tr.index))
+            st.caption(f"Borrowers by status last year (rows) and this year (columns): {same} unchanged, {up} got worse, {dn} improved.")
+            if sm["downgrades"]:
+                st.warning("Got worse this year: " + ", ".join(sm["downgrades"]))
+            else:
+                st.success("No borrower moved to a worse status this year.")
     with c2:
         st.markdown("### Are we within our risk limits?")
         for x in lc:
             colr = CRIT if x["breach"] else (WARN if x["utilisation"] > 0.8 else GOOD)
             label = "🔴 Breached" if x["breach"] else ("🟡 Close to limit" if x["utilisation"] > 0.8 else "🟢 OK")
             pct = min(x["utilisation"], 1.0) * 100
-            st.markdown(f"<div style='margin-bottom:12px'><b>{x['limit']}</b> {('· ' + x['driver']) if x['driver'] else ''}<br>"
+            st.markdown(f"<div style='margin-bottom:14px'><b>{x['limit']}</b> {('· ' + x['driver']) if x['driver'] else ''}<br>"
                         f"<span class='s'>{x['actual']:.1%} used of {x['cap']:.1%} cap · {label}</span>"
                         f"<div style='height:9px;background:#eee;border-radius:5px;margin-top:5px'>"
                         f"<div style='width:{pct:.0f}%;height:9px;border-radius:5px;background:{colr}'></div></div></div>",
                         unsafe_allow_html=True)
+        st.page_link(PAGES["settings"], label="Change the limits", icon="🎯")
         if ss.ext:
             st.caption(f"Concentration index (HHI): borrowers {sm['hhi_borrower']:,.0f} · sectors {sm['hhi_sector']:,.0f} "
                        "(above 2,500 = highly concentrated) — extension")
+        with st.container(border=True):
+            st.markdown("**Bad-year view**")
+            if sim:
+                st.markdown(f"In 1 year out of 100 the book could lose **₹{sim['q99']:,.0f} cr**, "
+                            f"{sim['q99'] / max(sim['mean'], 1):.1f}× the average year.")
+            else:
+                st.markdown("See what a 1-in-100 year would cost, and which assumptions move the numbers most.")
+            st.page_link(PAGES["risklab"], label="Open Risk lab", icon="🧪")
 
     st.markdown("### Borrower register")
     st.caption(f"All {len(top)} borrowers, largest expected loss first. 👆 Click a row to open that borrower's full analysis.")
     reg = top.copy()
-    reg["Status"] = [f"{STAGE_ICON[s]} {STAGE_TXT[md][s].split(' · ')[1]}" for s in reg["stage"]]
-    reg["Trend"] = [("⬇ worse" if ok(p) and s > p else ("⬆ better" if ok(p) and s < p else "– same")) for s, p in zip(reg["stage"], reg["prev_stage"])]
+    reg["Status"] = [f"{STAGE_ICON[int(s_)]} {STAGE_TXT[md][int(s_)].split(' · ')[1]}" for s_ in reg["stage"]]
+    reg["Trend"] = [("⬇ worse" if ok(p) and s_ > p else ("⬆ better" if ok(p) and s_ < p else "– same"))
+                    for s_, p in zip(reg["stage"], reg["prev_stage"])]
     view = pd.DataFrame({"Borrower": reg["name"], "Sector": reg["sector"], "Status": reg["Status"], "vs last year": reg["Trend"],
                          **({"Implied rating": reg["implied_rating"]} if ss.ext else {}),
                          "Lent (₹ cr)": reg["ead_cr"], "Default risk": reg["ia_pd"] * 100, "Loss if default": reg["lgd"] * 100,
@@ -392,43 +568,31 @@ def page_overview():
     if rows:
         open_borrower(reg.iloc[rows[0]]["symbol"])
 
-    with st.expander(f"⭐ Watch-list & review notes · {len(ss.watch)} borrower{'' if len(ss.watch) == 1 else 's'}", expanded=bool(ss.watch)):
+    st.markdown("### For the committee")
+    names = dict(zip(reg["name"], reg["symbol"]))
+    t_w, t_ai, t_dl = st.tabs([f"⭐ Watch-list · {len(ss.watch)}", "✨ AI briefing", "📥 Downloads & print"])
+    with t_w:
         st.caption("Add borrowers here, or with **Record your decision** on each borrower's page.")
-        names = dict(zip(reg["name"], reg["symbol"]))
-        picked = st.multiselect("Borrowers on the watch-list", list(names),
-                                default=[n for n, s in names.items() if s in ss.watch])
+        picked = st.multiselect("Borrowers on the watch-list", list(names), default=[n for n, s_ in names.items() if s_ in ss.watch])
         new = {}
         for n in picked:
             dec_ = ss.get("decisions", {}).get(names[n])
             new[names[n]] = st.text_input(f"Note for {n}" + (f" · decision: {dec_}" if dec_ else ""), ss.watch.get(names[n], ""),
                                           key=f"note_{names[n]}")
         ss.watch = new
-
-    m1, m2 = st.columns(2)
-    with m1:
-        st.markdown("### What changed since last year?")
-        if sm["migration"] is not None:
-            mg = sm["migration"].copy()
-            lbl = {0: "new", 1: "Performing", 2: "Watch", 3: "Impaired"}
-            mg.index = [f"was {lbl.get(i, i)}" for i in mg.index]
-            mg.columns = [f"now {lbl.get(c, c)}" for c in mg.columns]
-            st.dataframe(mg, width="stretch")
-        if sm["downgrades"]:
-            st.warning("Got worse this year: " + ", ".join(sm["downgrades"]))
-        else:
-            st.success("No borrower moved to a worse status this year.")
-    with m2:
-        st.markdown("### Briefing for the committee")
-        pctx = {"mode": md, "book_exposure_cr": round(sm["ead_cr"], 1), "expected_loss_cr": round(sm["ecl_cr"], 1),
-                "expected_loss_pct_of_book": round(sm["ecl_pct"], 4), "severe_loss_cr": round(sm["ecl_severe_cr"], 1),
-                "stage_counts": {str(k): int(v) for k, v in sm["stage_count"].items()}, "stage23_share": round(sm["stage23_share"], 4),
-                "downgrades": sm["downgrades"],
-                "limits": [{k: (round(v, 4) if isinstance(v, float) else v) for k, v in x.items()} for x in lc],
-                "sector_share": {k: round(v, 4) for k, v in sm["sector_share"].items()},
-                "borrowers": [{"name": r["name"], "stage": int(r["stage"]), "default_probability": round(r["ia_pd"], 4),
-                               "loss_given_default": round(r["lgd"], 3), "expected_loss_cr": round(r["ecl_cr"], 1),
-                               "severe_loss_cr": round(r["ecl_severe_cr"], 1), "action": r["action"], "main_reason": r["reason"]}
-                              for _, r in top.iterrows()]}
+    pctx = {"mode": md, "book_exposure_cr": round(sm["ead_cr"], 1), "expected_loss_cr": round(sm["ecl_cr"], 1),
+            "expected_loss_pct_of_book": round(sm["ecl_pct"], 4), "severe_loss_cr": round(sm["ecl_severe_cr"], 1),
+            **({"one_in_100_year_loss_cr": round(sim["q99"], 1)} if sim else {}),
+            "stage_counts": {str(k): int(v) for k, v in sm["stage_count"].items()}, "stage23_share": round(sm["stage23_share"], 4),
+            "downgrades": sm["downgrades"],
+            "limits": [{k: (round(v, 4) if isinstance(v, float) else v) for k, v in x.items()} for x in lc],
+            "sector_share": {k: round(v, 4) for k, v in sm["sector_share"].items()},
+            "borrowers": [{"name": r["name"], "stage": int(r["stage"]), "default_probability": round(r["ia_pd"], 4),
+                           "loss_given_default": round(r["lgd"], 3), "expected_loss_cr": round(r["ecl_cr"], 1),
+                           "severe_loss_cr": round(r["ecl_severe_cr"], 1), "action": r["action"], "main_reason": r["reason"]}
+                          for _, r in top.iterrows()]}
+    with t_ai:
+        st.caption("A one-page note for the risk committee, written from the numbers above. Every number in it is checked.")
         if st.button("✨ Draft it with AI", type="primary", disabled=not KEY):
             try:
                 with st.spinner("Reading the whole book…"):
@@ -444,25 +608,91 @@ def page_overview():
             (st.warning if chk["unmatched"] else st.success)(
                 f"✔ Fact check: {chk['matched']} of {chk['checked']} numbers match the calculations"
                 + (f" · not found: {', '.join(chk['unmatched'])}" if chk["unmatched"] else ""))
-
-    st.markdown("### Download the committee pack")
-    watch_df = pd.DataFrame([{"symbol": s, "name": dict(zip(df["symbol"], df["name"])).get(s, s),
-                              "decision": ss.get("decisions", {}).get(s, dict(zip(df["symbol"], df["action"])).get(s, "")), "note": n}
-                             for s, n in ss.watch.items()])
-    w_b = max(0, 100 - ss.w_a - ss.w_s)
-    assumptions = {"Mode": md, "Scenario weights base/adverse/severe": f"{w_b}/{ss.w_a}/{ss.w_s}",
-                   "Adverse": f"EBITDA {ss.a_e}%, +{ss.a_r}bp", "Severe": f"EBITDA {ss.s_e}%, +{ss.s_r}bp, collections -{ss.s_h}%",
-                   "Realisable weights": "Cash 100% / Debtors 80% / Stock 40% / PPE 50%",
-                   "Integrity uplifts": "; ".join(f"{v[1]} +{v[0]}" for v in C.INTEGRITY_UPLIFTS.values())}
-    e1, e2, e3 = st.columns(3)
-    e1.download_button("📊 Excel (all tables)", report.excel_pack(df, sm, lc, watch_df, assumptions), "RiskLens_pack.xlsx", use_container_width=True)
-    e2.download_button("📄 PDF (for the meeting)", report.pdf_pack(sm, df, lc, watch_df, ss.get("pbrief"), md), "RiskLens_pack.pdf", use_container_width=True)
-    e3.download_button("⭐ Watch-list (CSV)", watch_df.to_csv(index=False), "watchlist.csv", disabled=watch_df.empty, use_container_width=True)
-    if watch_df.empty:
-        e3.caption("Add borrowers to the watch-list above to download it.")
+    with t_dl:
+        watch_df = pd.DataFrame([{"symbol": s_, "name": dict(zip(df["symbol"], df["name"])).get(s_, s_),
+                                  "decision": ss.get("decisions", {}).get(s_, dict(zip(df["symbol"], df["action"])).get(s_, "")),
+                                  "note": n} for s_, n in ss.watch.items()])
+        w_b = max(0, 100 - ss.w_a - ss.w_s)
+        assumptions = {"Mode": md, "Scenario weights base/adverse/severe": f"{w_b}/{ss.w_a}/{ss.w_s}",
+                       "Adverse": f"EBITDA {ss.a_e}%, +{ss.a_r}bp", "Severe": f"EBITDA {ss.s_e}%, +{ss.s_r}bp, collections -{ss.s_h}%",
+                       "Realisable weights": "Cash 100% / Debtors 80% / Stock 40% / PPE 50%",
+                       "Integrity uplifts": "; ".join(f"{v[1]} +{v[0]}" for v in C.INTEGRITY_UPLIFTS.values())}
+        e1, e2, e3, e4 = st.columns(4)
+        e1.download_button("📊 Excel (all tables)", report.excel_pack(df, sm, lc, watch_df, assumptions), "RiskLens_pack.xlsx",
+                           use_container_width=True)
+        e2.download_button("📄 PDF (for the meeting)", report.pdf_pack(sm, df, lc, watch_df, ss.get("pbrief"), md), "RiskLens_pack.pdf",
+                           use_container_width=True)
+        e3.download_button("⭐ Watch-list (CSV)", watch_df.to_csv(index=False), "watchlist.csv", disabled=watch_df.empty,
+                           use_container_width=True)
+        e4.page_link(PAGES["committee"], label="🖨 Committee view (print)", use_container_width=True)
+        if watch_df.empty:
+            e3.caption("Add borrowers to the watch-list to download it.")
+    finish_live()
 
 
 # =============================================================================== PAGE: borrower
+def pd_waterfall(a, b, cal):
+    steps = RL.pd_steps(a)
+    fig = go.Figure(go.Waterfall(
+        orientation="v", measure=[k for _, _, k in steps], x=[lab for lab, _, _ in steps], y=[v * 100 for _, v, _ in steps],
+        text=[f"{v * 100:.1f}%" if k != "relative" else f"{v * 100:+.1f} pts" for _, v, k in steps], textposition="outside",
+        increasing=dict(marker=dict(color=CRIT)), decreasing=dict(marker=dict(color=GOOD)),
+        totals=dict(marker=dict(color=BLUE)), connector=dict(line=dict(color="#cccccc")),
+        hovertemplate="%{x}: %{y:.2f}%<extra></extra>"))
+    top_ = max(sum(v for _, v, k in steps if k != "total"), b["ia_pd"]) * 100
+    fig.update_yaxes(title="Default probability (%)", range=[0, top_ * 1.25 + 0.5])
+    fig.update_xaxes(tickfont=dict(size=11), tickangle=0)
+    st.plotly_chart(plot_style(fig, 300), width="stretch")
+    src = "a calibrated rating" if cal else "Ohlson + Zmijewski"
+    n_up = len(steps) - 2 - (1 if any(lab.startswith("Capped") for lab, _, _ in steps) else 0)
+    st.markdown(f"<div class='s'>Base probability from {src}: <b>{b['base_pd']:.2%}</b>; "
+                + (f"{n_up} forensic warning{'s raise' if n_up != 1 else ' raises'} it to <b>{b['ia_pd']:.2%}</b> "
+                   f"(integrity multiplier {a['integrity']['multiplier']:.1f}). " if n_up else "no forensic warning fires, so it stays as is. ")
+                + f"Then × loss if default <b>{b['lgd']:.0%}</b> × loan = expected loss <b>₹{b['ecl'] / 1e7:,.1f} cr</b> "
+                  "in the base case.</div>", unsafe_allow_html=True)
+
+
+def time_machine(sym, name, ead, ten, gov, md):
+    st.markdown("#### Time machine: how would RiskLens have rated this borrower in past years?")
+    st.caption("Each year is scored using only the statements and prices available at that year-end (no look-ahead). "
+               "Free data starts at FY2022, so the earliest scorable year is FY2023.")
+    with st.spinner("Re-scoring every year…"):
+        h = c_history(sym, float(ead), float(ten), tuple(sorted(gov.items())), md, scen_key())
+    if h.empty:
+        st.info("Not enough years of statements to score past years for this company.")
+        return
+    fig = go.Figure()
+    fig.add_hrect(y0=C.STAGE2_PD_ABS * 100, y1=100, fillcolor=CRIT, opacity=0.05, line_width=0)
+    fig.add_hline(y=C.STAGE2_PD_ABS * 100, line_dash="dash", line_color=CRIT,
+                  annotation_text=f"watch line {C.STAGE2_PD_ABS:.0%}", annotation_position="top left")
+    yrs = [f"FY{y}" for y in h["year"]]
+    fig.add_trace(go.Scatter(x=yrs, y=h["base_pd"] * 100, name="From bankruptcy models", mode="lines+markers",
+                             line=dict(color=GREY, dash="dot"), hovertemplate="%{x}: %{y:.1f}%<extra>models only</extra>"))
+    fig.add_trace(go.Scatter(x=yrs, y=h["ia_pd"] * 100, name="After forensic warnings", mode="lines+markers+text",
+                             line=dict(color=BLUE, width=3), marker=dict(size=12, color=[STAGE_COL[int(s_)] for s_ in h["stage"]],
+                                                                         line=dict(color="white", width=1.5)),
+                             text=[f"{v * 100:.1f}%" for v in h["ia_pd"]], textposition="top center",
+                             customdata=[", ".join(w) or "none" for w in h["warnings"]],
+                             hovertemplate="%{x}: %{y:.1f}%<br>Warnings: %{customdata}<extra>adjusted</extra>"))
+    ymax = float(max(h["ia_pd"].max(), h["base_pd"].max(), C.STAGE2_PD_ABS)) * 100
+    fig.update_yaxes(title="Default probability (%)", range=[0, min(118, ymax * 1.3 + 4)])
+    fig.update_layout(legend=dict(orientation="h", y=-0.18))
+    st.plotly_chart(plot_style(fig, 340), width="stretch")
+    pick = st.select_slider("Go back to year", options=list(h["year"]), value=int(h["year"].iloc[-1]), format_func=lambda y: f"FY{y}",
+                            key=f"tm_{sym}")
+    r = h[h["year"] == pick].iloc[0]
+    stg = int(r["stage"])
+    verdict_box(f"Scored on its **FY{pick}** accounts, **{name}** would have been **{STAGE_TXT[md][stg]}**. "
+                f"Default probability {r['ia_pd']:.1%} (models alone {r['base_pd']:.1%}, multiplier {r['multiplier']:.1f}); "
+                f"expected loss ₹{r['ecl_cr']:,.1f} cr on today's loan. Main reason: {r['reason'] or 'none'}. "
+                f"Forensic warnings: {', '.join(r['warnings']) or 'none'}. **Action then: {r['action']}.**", stg)
+    tbl = pd.DataFrame({"Year": yrs, "Status": [f"{STAGE_ICON[int(s_)]} {STAGE_TXT[md][int(s_)].split(' · ')[1]}" for s_ in h["stage"]],
+                        "Default probability": [f"{v:.1%}" for v in h["ia_pd"]], "Models only": [f"{v:.1%}" for v in h["base_pd"]],
+                        "Warnings fired": [", ".join(w) or "none" for w in h["warnings"]],
+                        "Beneish M": [f"{v:.2f}" if ok(v) else "–" for v in h["m"]], "Expected loss (₹ cr)": [f"{v:,.1f}" for v in h["ecl_cr"]]})
+    st.dataframe(tbl, hide_index=True, width="stretch")
+
+
 def page_borrower():
     md = mode()
     SCEN = scen_dict()
@@ -532,7 +762,7 @@ def page_borrower():
 
     decision_box(sym, comp.name, a["action"])
 
-    tabs = st.tabs(["📋 Summary", "📐 Ratios", "🧪 Forensic checks", "📉 Default models", "🌪 Stress test", "👥 Peers", "🤖 AI analyst"],
+    tabs = st.tabs(["📋 Summary", "📐 Ratios", "🧪 Forensic checks", "📉 Default models", "⏳ Time machine", "🌪 Stress test", "👥 Peers", "🤖 AI analyst"],
                    key="tab", bind="query-params")
 
     with tabs[0]:
@@ -548,14 +778,8 @@ def page_borrower():
                                 f"<span class='s'>{f['detail']}</span><br><span class='s'>📚 Like: {f['case']} · 🔎 Check: {f['check']}</span></div>",
                                 unsafe_allow_html=True)
             with R:
-                st.markdown("#### How the default probability was built")
-                with st.container(border=True):
-                    st.markdown(f"Base probability from {'calibrated rating' if cal else 'Ohlson + Zmijewski models'}: **{fmt(b['base_pd'], 'pd')}**")
-                    for k_, (up_, lab) in C.INTEGRITY_UPLIFTS.items():
-                        on = a["integrity"]["fired"].get(k_)
-                        st.markdown(f"{'🔴' if on else '⚪'} {lab} <span class='s'>(+{up_:.1f})</span>", unsafe_allow_html=True)
-                    st.markdown(f"× **integrity multiplier {a['integrity']['multiplier']:.1f}** = **{fmt(b['ia_pd'], 'pd')}**",
-                                help=GLOSS["Integrity multiplier"])
+                st.markdown("#### How the default probability was built", help=GLOSS["Integrity multiplier"])
+                pd_waterfall(a, b, cal)
                 if a["covenants"]:
                     st.markdown("#### Suggested loan conditions (covenants)")
                     for cv in a["covenants"]:
@@ -681,6 +905,10 @@ def page_borrower():
 
     with tabs[4]:
         if tabs[4].open:
+            time_machine(sym, comp.name, ead, ten, gov, md)
+
+    with tabs[5]:
+        if tabs[5].open:
             st.caption("Each scenario re-runs the ratios, default models and loss. Change the shocks in **Loan book & settings**.")
             sc = a["scenarios"]
             cols = st.columns(3)
@@ -693,8 +921,8 @@ def page_borrower():
             fig.update_yaxes(title="Expected loss (₹ crore)")
             st.plotly_chart(plot_style(fig, 300), width="stretch")
 
-    with tabs[5]:
-        if tabs[5].open:
+    with tabs[6]:
+        if tabs[6].open:
             try:
                 found = c_peers(sym, comp.industry, comp.market.get("market_cap"))
             except Exception:  # noqa: BLE001
@@ -731,8 +959,8 @@ def page_borrower():
                         st.dataframe(det[["metric", "Company", "Peer median", "Verdict"]].rename(columns={"metric": "Ratio"}),
                                      hide_index=True, width="stretch")
 
-    with tabs[6]:
-        if tabs[6].open:
+    with tabs[7]:
+        if tabs[7].open:
             ctx = ai.borrower_context(a, ss.get(f"peerctx_{sym}"))
             st.caption("The AI only sees RiskLens's own numbers and is not allowed to calculate. Every number it writes is fact-checked.")
             nk = f"note_{sym}_{md}"
@@ -807,6 +1035,224 @@ def page_borrower():
                     ans = "The AI service didn't answer (it is often busy for a minute). Please ask again."
                 ss[ck].append({"role": "assistant", "content": ans})
                 st.rerun()
+
+
+# =============================================================================== PAGE: risk lab
+def page_risklab():
+    md = mode()
+    st.markdown("# Risk lab: how bad could it get, and what drives the number?")
+    st.markdown("<div class='sub'>A bad-year simulation, the assumptions that move expected loss most, "
+                "and the syllabus models side by side with calibrated ones</div>", unsafe_allow_html=True)
+    df, failed, asof, from_snap = get_book(md)
+    if from_snap:
+        snapshot_note(asof)
+    if df.empty:
+        st.info("No borrower could be scored yet.")
+        return
+    t1, t2, t3 = st.tabs(["🌩 A bad year", "🎚 Which assumptions matter", "⚖ Syllabus vs calibrated"], key="lab", bind="query-params")
+
+    with t1:
+        st.markdown("### How much could we lose in a bad year?")
+        if not ss.ext:
+            with st.container(border=True):
+                st.markdown("Expected loss is the **average** year. A risk manager also needs the **bad** year: the loss we would exceed "
+                            "only once in 100 years. This needs a simulation beyond the FSAFA syllabus, so it is behind the "
+                            "beyond-syllabus switch.")
+                st.button("Turn on beyond-syllabus models", type="primary", on_click=lambda: ss.update(ext=True))
+        else:
+            sim = RL.simulate(df)
+            lent = float(df["ead_cr"].sum())
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Average year", f"₹{sim['mean']:,.0f} cr", f"{sim['mean'] / lent:.1%} of book", delta_color="off",
+                      delta_arrow="off", border=True, help="Mean of 20,000 simulated years (base-case probabilities).")
+            m2.metric("1 year in 20", f"₹{sim['q95']:,.0f} cr", f"{sim['q95'] / lent:.1%} of book", delta_color="off",
+                      delta_arrow="off", border=True)
+            m3.metric("1 year in 100", f"₹{sim['q99']:,.0f} cr", f"{sim['q99'] / lent:.1%} of book", delta_color="off",
+                      delta_arrow="off", border=True, help=GLOSS["Tail loss"])
+            m4.metric("1 year in 1,000", f"₹{sim['q999']:,.0f} cr", f"{sim['q999'] / lent:.1%} of book", delta_color="off",
+                      delta_arrow="off", border=True)
+            c1, c2 = st.columns([1.4, 1])
+            with c1:
+                import numpy as np
+                loss = np.sort(sim["loss"])
+                n_ = len(loss)
+                exceed = 1 - np.arange(1, n_ + 1) / n_
+                keep = exceed > 0
+                stepi = max(1, n_ // 2000)
+                xs_, ys_ = loss[keep][::stepi], exceed[keep][::stepi] * 100
+                fig = go.Figure(go.Scatter(x=xs_, y=ys_, mode="lines", line=dict(color=BLUE, width=2.5), line_shape="hv",
+                                           hovertemplate="Lose more than ₹%{x:,.0f} cr in %{y:.2f}% of years<extra></extra>"))
+                for v, pr, lab, col in [(sim["q95"], 5, "1 in 20", GREY), (sim["q99"], 1, "1 in 100", CRIT), (sim["q999"], 0.1, "1 in 1,000", CRIT)]:
+                    fig.add_trace(go.Scatter(x=[v], y=[pr], mode="markers+text", marker=dict(size=10, color=col),
+                                             text=[f"{lab}: ₹{v:,.0f} cr"], textposition="top right",
+                                             hovertemplate=f"{lab} year: ₹%{{x:,.0f}} cr<extra></extra>"))
+                fig.add_vline(x=sim["mean"], line_color="#999999", line_dash="dot",
+                              annotation_text=f"average ₹{sim['mean']:,.0f} cr", annotation_position="bottom right")
+                fig.update_yaxes(type="log", title="Chance of losing more (% of years)", tickvals=[100, 10, 1, 0.1],
+                                 ticktext=["100%", "10%", "1%", "0.1%"], range=[-1.3, 2.05])
+                fig.update_xaxes(title="Loss in one year (₹ crore)", range=[float(loss.min()) * 0.9, float(sim["q999"]) * 1.35])
+                fig.update_layout(showlegend=False)
+                st.plotly_chart(plot_style(fig, 340), width="stretch")
+            with c2:
+                cap = st.number_input("Capital the bank holds against this book (₹ cr)", 0.0, 1e6,
+                                      float(ss.get("cap_cr", round(lent * 0.09))), 50.0, key="cap_in",
+                                      help="Default 9% of the money lent, a common minimum capital ratio. Change it to your bank's figure.")
+                ss["cap_cr"] = cap
+                ul = sim["q99"] - sim["mean"]
+                covered = cap >= ul
+                (st.success if covered else st.error)(
+                    f"A 1-in-100 year costs **₹{ul:,.0f} cr more than an average year**, which provisions for expected loss do not cover. "
+                    + ("The capital entered covers it." if covered else f"The capital entered falls short by ₹{ul - cap:,.0f} cr."))
+                st.caption(f"In the worst 1% of years about {sim['n_default_q99']:.0f} of {len(df)} borrowers default together.")
+            st.markdown("#### Who drives the bad year?")
+            ctb = sim["contrib"].head(8).iloc[::-1]
+            fig = go.Figure()
+            fig.add_trace(go.Bar(y=ctb["name"].str.replace(" Limited", "", regex=False), x=ctb["el_cr"], name="Average year",
+                                 orientation="h", marker_color=GREY))
+            fig.add_trace(go.Bar(y=ctb["name"].str.replace(" Limited", "", regex=False), x=ctb["tail_cr"], name="Worst 1% of years",
+                                 orientation="h", marker_color=CRIT))
+            fig.update_layout(barmode="group", legend=dict(orientation="h", y=-0.15))
+            fig.update_xaxes(title="Loss (₹ crore)")
+            fig.update_yaxes(automargin=True)
+            st.plotly_chart(plot_style(fig, 360), width="stretch")
+            st.caption("Grey: the borrower's loss in an average year. Red: its average loss in the worst 1% of simulated years. "
+                       "A big gap means the loan is quiet most years but hurts badly when the economy turns.")
+            with st.expander("How the simulation works"):
+                st.markdown(
+                    "- 20,000 one-year scenarios. In each, one shared **economy factor** is drawn, plus a separate shock for each borrower.\n"
+                    "- A borrower defaults when its combined shock falls below the level implied by its default probability "
+                    "(base case, after forensic warnings). Impaired (Class 3) borrowers count as already defaulted.\n"
+                    "- How strongly borrowers move with the economy follows the **Basel II formula for corporate loans** "
+                    "(correlation 12% for risky firms up to 24% for safe ones).\n"
+                    "- Loss = loss given default × loan for each borrower that defaults. Exposures and recovery are held fixed.\n"
+                    "- This is the one-factor (Vasicek) model behind Basel capital rules. It is **beyond the FSAFA syllabus**.")
+
+    with t2:
+        st.markdown("### Which assumptions move expected loss most?")
+        base, sens = get_sens(md)
+        if sens.empty:
+            st.info("Not available yet.")
+        else:
+            sv = sens.iloc[::-1]
+            fig = go.Figure()
+            fig.add_trace(go.Bar(y=sv["assumption"], x=sv["low"] - base, base=base, orientation="h", name="Lower setting",
+                                 marker_color=GOOD, text=sv["low_label"], textposition="outside", cliponaxis=False,
+                                 customdata=sv["low"], hovertemplate="%{y}<br>%{text}: ₹%{customdata:,.0f} cr<extra></extra>"))
+            fig.add_trace(go.Bar(y=sv["assumption"], x=sv["high"] - base, base=base, orientation="h", name="Higher setting",
+                                 marker_color=CRIT, text=sv["high_label"], textposition="outside", cliponaxis=False,
+                                 customdata=sv["high"], hovertemplate="%{y}<br>%{text}: ₹%{customdata:,.0f} cr<extra></extra>"))
+            fig.add_vline(x=base, line_color="#333333", line_width=1.5,
+                          annotation_text=f"today ₹{base:,.0f} cr", annotation_position="top")
+            fig.update_layout(barmode="overlay", legend=dict(orientation="h", y=-0.12))
+            fig.update_xaxes(title="Book expected loss (₹ crore)")
+            fig.update_yaxes(automargin=True)
+            st.plotly_chart(plot_style(fig, 440), width="stretch")
+            top_ = sens.iloc[0]
+            new = sens[sens["kind"] == "new metric"].iloc[0]
+            st.markdown(f"**Reading it.** The assumption that matters most is **{top_['assumption'].split(' (')[0].lower()}**: "
+                        f"moving it swings expected loss by ₹{top_['swing']:,.0f} cr. Among the new metric's uplifts, "
+                        f"the **{new['assumption'].split(' (')[0].lower()}** matters most (₹{new['swing']:,.0f} cr swing); "
+                        "uplifts that fire for no borrower in this book move nothing.")
+            st.caption("Each bar re-runs the whole book with one assumption changed and everything else kept. "
+                       "Green: the setting that lowers loss; red: the one that raises it.")
+            show = sens.assign(**{"Lower setting": [f"{a_} → ₹{b_:,.0f} cr" for a_, b_ in zip(sens["low_label"], sens["low"])],
+                                  "Higher setting": [f"{a_} → ₹{b_:,.0f} cr" for a_, b_ in zip(sens["high_label"], sens["high"])],
+                                  "Swing (₹ cr)": sens["swing"].round(1)})
+            with st.expander("See the numbers"):
+                st.dataframe(show[["assumption", "kind", "Lower setting", "Higher setting", "Swing (₹ cr)"]]
+                             .rename(columns={"assumption": "Assumption", "kind": "Part of the model"}), hide_index=True, width="stretch")
+
+    with t3:
+        st.markdown("### Syllabus models vs calibrated to Indian default rates")
+        other = "extended" if md == "syllabus" else "syllabus"
+        dfo, _, _, _ = get_book(other)
+        ds, de = (df, dfo) if md == "syllabus" else (dfo, df)
+        if de.empty or ds.empty:
+            st.info("Both views are not available yet.")
+        else:
+            cmp_ = RL.compare(ds, de)
+            a1, a2, a3 = st.columns(3)
+            a1.metric("Expected loss", f"₹{de['ecl_cr'].sum():,.0f} cr", f"syllabus ₹{ds['ecl_cr'].sum():,.0f} cr",
+                      delta_color="off", delta_arrow="off", border=True)
+            a2.metric("Loans on watch", f"{int((de['stage'] >= 2).sum())} of {len(de)}", f"syllabus {int((ds['stage'] >= 2).sum())} of {len(ds)}",
+                      delta_color="off", delta_arrow="off", border=True)
+            a3.metric("Average default probability", f"{de['ia_pd'].mean():.1%}", f"syllabus {ds['ia_pd'].mean():.1%}",
+                      delta_color="off", delta_arrow="off", border=True)
+            st.caption("Big numbers: calibrated. Small: syllabus only.")
+            lbl = {1: "🟢 1", 2: "🟡 2", 3: "🔴 3"}
+            tbl = pd.DataFrame({"Borrower": cmp_["name"].str.replace(" Limited", "", regex=False), "Lent": cmp_["ead_cr"],
+                                "PD · syllabus": cmp_["ia_pd_s"] * 100, "Class · syllabus": [lbl[int(v)] for v in cmp_["stage_s"]],
+                                "EL · syllabus": cmp_["ecl_cr_s"], "Rating": cmp_["implied_rating"],
+                                "PD · calibrated": cmp_["ia_pd_e"] * 100, "Class · calibrated": [lbl[int(v)] for v in cmp_["stage_e"]],
+                                "EL · calibrated": cmp_["ecl_cr_e"]})
+            st.dataframe(tbl, hide_index=True, width="stretch", height=36 * (len(tbl) + 1) + 4,
+                         column_config={"PD · syllabus": st.column_config.NumberColumn(format="%.1f%%", help="12-month default probability"),
+                                        "PD · calibrated": st.column_config.NumberColumn(format="%.1f%%", help="12-month default probability"),
+                                        "EL · syllabus": st.column_config.NumberColumn(format="₹%.1f", help="Expected loss, ₹ crore"),
+                                        "EL · calibrated": st.column_config.NumberColumn(format="₹%.1f", help="Expected loss, ₹ crore"),
+                                        "Rating": st.column_config.TextColumn(help="Implied rating from Altman EM-score and Merton model"),
+                                        "Lent": st.column_config.NumberColumn(format="₹%.0f", help="₹ crore")})
+            st.caption("PD = default probability (12 months). EL = expected loss (₹ crore). Class 1 performing, 2 watch, 3 impaired.")
+            st.markdown("**Why they differ.** Ohlson and Zmijewski were estimated on US companies decades ago and read high leverage as "
+                        "high risk, so leveraged but well-rated Indian firms come out above the 10% watch line. The calibrated view maps the "
+                        "Altman EM-score and the Merton market model to an implied rating, then to Indian rating-agency default rates. "
+                        "Both keep the integrity multiplier. The syllabus view is the default; the calibrated one is a beyond-syllabus check.")
+    finish_live()
+
+
+# =============================================================================== PAGE: committee view (print)
+def page_committee():
+    md = mode()
+    df, failed, asof, from_snap = get_book(md)
+    st.markdown("""<style>
+    @media print {
+      header, [data-testid="stSidebar"], [data-testid="stToolbar"], [data-testid="stHeader"], .stButton, .noprint,
+      [data-testid="stDecoration"], [data-testid="stStatusWidget"], [data-testid="stPageLink"] { display: none !important; }
+      .block-container { padding-top: 0 !important; max-width: 100% !important; }
+    }
+    </style>""", unsafe_allow_html=True)
+    b1, b2 = st.columns([1, 4])
+    b1.page_link(PAGES["overview"], label="Back to Overview", icon="⬅️")
+    b2.markdown("<div class='noprint s'>Press <b>Ctrl + P</b> (or ⌘ + P) and choose <i>Save as PDF</i>. "
+                "The menus and buttons are hidden when printing.</div>", unsafe_allow_html=True)
+    if df.empty:
+        st.info("No borrower could be scored yet.")
+        return
+    sm = summary(df)
+    lc = limit_check(sm, limits())
+    top = df.sort_values("ecl_cr", ascending=False)
+    n_att = int((df["stage"] >= 2).sum())
+    st.markdown(f"## Risk committee note · loan book credit risk")
+    st.markdown(f"<div class='sub'>RiskLens · {'syllabus models + extensions' if ss.ext else 'syllabus models'} · "
+                f"data as of {asof} · prepared {now_ist()}</div>", unsafe_allow_html=True)
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Expected loss", f"₹{sm['ecl_cr']:,.0f} cr", f"{sm['ecl_pct']:.1%} of ₹{sm['ead_cr']:,.0f} cr lent", delta_color="off",
+              delta_arrow="off", border=True)
+    k2.metric("Severe-case loss", f"₹{sm['ecl_severe_cr']:,.0f} cr", delta_color="off", border=True)
+    k3.metric("Loans on watch", f"{n_att} of {len(df)}", f"{sm['stage23_share']:.0%} of money lent", delta_color="off",
+              delta_arrow="off", border=True)
+    k4.metric("Limits breached", f"{sum(x['breach'] for x in lc)} of {len(lc)}", delta_color="off", border=True)
+    st.markdown("#### Decisions requested")
+    att = df[df["stage"] >= 2].sort_values(["stage", "ecl_cr"], ascending=[False, False])
+    dec = ss.get("decisions", {})
+    rows = [{"Borrower": r["name"], "Status": STAGE_TXT[md][int(r["stage"])], "Expected loss (₹ cr)": f"{r['ecl_cr']:,.1f}",
+             "Main reason": r["reason"] or r["top_flag"], "Proposed action": dec.get(r["symbol"], r["action"]),
+             "Note": ss.watch.get(r["symbol"], "")} for _, r in att.iterrows()]
+    st.table(pd.DataFrame(rows).set_index("Borrower"))
+    st.markdown("#### Risk limits")
+    st.table(pd.DataFrame([{"Limit": x["limit"], "Actual": f"{x['actual']:.1%}", "Cap": f"{x['cap']:.1%}",
+                            "Status": "Breached" if x["breach"] else ("Close" if x["utilisation"] > 0.8 else "OK")} for x in lc]).set_index("Limit"))
+    st.markdown("#### All borrowers")
+    st.table(pd.DataFrame({"Borrower": top["name"], "Lent (₹ cr)": [f"{v:,.0f}" for v in top["ead_cr"]],
+                           "Status": [STAGE_TXT[md][int(v)].split(" · ")[1] for v in top["stage"]],
+                           "Default prob.": [f"{v:.1%}" for v in top["ia_pd"]], "Loss if default": [f"{v:.0%}" for v in top["lgd"]],
+                           "Expected loss (₹ cr)": [f"{v:,.1f}" for v in top["ecl_cr"]]}).set_index("Borrower"))
+    if ss.get("pbrief"):
+        st.markdown("#### AI briefing (numbers checked against the model)")
+        st.markdown(ss["pbrief"])
+    st.caption("Expected loss = default probability × loss given default × exposure, weighted across base, adverse and severe scenarios. "
+               "Default probability includes the integrity multiplier (forensic warnings). Loan amounts in the sample book are illustrative.")
+    finish_live()
 
 
 # =============================================================================== PAGE: model lab
@@ -1008,10 +1454,10 @@ def page_settings():
         st.info(f"Base case gets the remaining weight: **{max(0, 100 - ss.w_a - ss.w_s)}%**.")
         if t3.open:
             preview_stress()
-
+    finish_live()
 
 def _scored():
-    df, failed, asof = c_book(book_tuple(), mode(), scen_key())
+    df, failed, asof, _snap = get_book(mode())
     return df, asof
 
 
@@ -1074,6 +1520,7 @@ professor's signals) → **bankruptcy models** (Altman, Ohlson, Zmijewski, Sprin
          "Ratios (Market), Model lab (VIF)"],
         ["17-19", "Pooled OLS, fixed effects, random effects; F-test, Breusch-Pagan LM, Hausman", "Model lab"],
         ["20", "Model development: what drives a firm's Debt-to-Equity", "Model lab (leverage drivers, over-borrowers)"],
+        ["Project", "Testing a model's assumptions; back-testing without look-ahead", "Risk lab (which assumptions matter), Borrower → Time machine"],
     ]
     st.markdown("| Session | What was taught | Where in RiskLens |\n|---|---|---|\n" +
                 "\n".join(f"| {a_} | {b_} | {c_} |" for a_, b_, c_ in cov))
@@ -1096,6 +1543,7 @@ professor's signals) → **bankruptcy models** (Altman, Ohlson, Zmijewski, Sprin
             ["Status", "Risk class 1/2/3", "RBI Expected Credit Loss Stage 1/2/3 with lifetime loss for Stage 2/3"],
             ["Concentration", "Limit utilisation", "+ HHI index"],
             ["AI", "Committee note, briefing, report reader, chat", "+ news sentiment scan"],
+            ["Bad-year loss", "Severe scenario (EBITDA −40%, rates +300bp)", "+ 1-in-100-year loss from 20,000 simulated years (Basel one-factor model)"],
         ], columns=["Item", "Syllabus only", "With extensions"]), hide_index=True, width="stretch")
         st.markdown("#### Key assumptions")
         st.markdown(f"Risk-free rate {C.RISK_FREE_RATE:.2%} · equity risk premium {C.EQUITY_RISK_PREMIUM:.2%} · realisable values: cash 100%, "
@@ -1111,7 +1559,9 @@ PAGES = {
     "overview": st.Page(page_overview, title="Overview", icon="📊", default=True),
     "borrower": st.Page(page_borrower, title="Borrower", icon="🔍", url_path="borrower"),
     "settings": st.Page(page_settings, title="Loan book & settings", icon="⚙️", url_path="settings"),
+    "risklab": st.Page(page_risklab, title="Risk lab", icon="🧪", url_path="risklab"),
     "models": st.Page(page_models, title="Model lab", icon="🧮", url_path="models"),
+    "committee": st.Page(page_committee, title="Committee view", icon="🖨", url_path="committee", visibility="hidden"),
     "method": st.Page(page_method, title="How it works", icon="📘", url_path="method"),
 }
 st.navigation(list(PAGES.values()), position="top").run()

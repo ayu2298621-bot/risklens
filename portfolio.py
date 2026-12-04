@@ -17,14 +17,15 @@ def assess_loan(symbol: str, ead_cr: float, tenor: float, governance=None, cache
         a = assess(c, ead_cr, tenor, governance, mode=mode, scenarios=scenarios)
         if not a["applicable"]:
             return {"symbol": symbol, "error": "financial company (not scored)"}
-        prev_stage = None
+        prev_stage, prev_ecl = None, None
         y = a["year"]
         if (y - 2) in c.fin.index:
-            prev_stage = assess(c, ead_cr, tenor, governance, year=y - 1, mode=mode, scenarios=scenarios)["stage"]
+            ap = assess(c, ead_cr, tenor, governance, year=y - 1, mode=mode, scenarios=scenarios)
+            prev_stage, prev_ecl = ap["stage"], ap["ecl"] / 1e7
         b = a["scenarios"]["Base"]
         cal = b["pd_info"].get("calibration", {})
         return {"symbol": symbol, "name": c.name, "implied_rating": cal.get("implied_rating"), "sector": c.sector or "Unknown", "fy": y,
-                "ead_cr": ead_cr, "tenor": tenor, "stage": a["stage"], "prev_stage": prev_stage,
+                "ead_cr": ead_cr, "tenor": tenor, "stage": a["stage"], "prev_stage": prev_stage, "prev_ecl_cr": prev_ecl,
                 "base_pd": b["base_pd"], "ia_pd": b["ia_pd"], "multiplier": a["integrity"]["multiplier"],
                 "lgd": b["lgd"], "ecl_cr": a["ecl"] / 1e7, "ecl_pct": a["ecl_pct"],
                 "ecl_severe_cr": a["scenarios"]["Severe"]["ecl"] / 1e7, "action": a["action"],
