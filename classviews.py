@@ -9,7 +9,12 @@ import streamlit as st
 
 from ratios import light
 
-DOT = {"green": "🟢", "amber": "🟡", "red": "🔴", "grey": "⚪"}
+DOT = {"green": "", "amber": "", "red": "", "grey": ""}
+COLHEX = {"green": "#3D7A4F", "amber": "#B7791F", "red": "#A8322D", "grey": "#B9C0BA"}
+
+
+def sq(lt):
+    return f"<span class='dot' style='background:{COLHEX[lt]}'></span>"
 WORD = {"green": "Healthy", "amber": "Borderline", "red": "Weak", "grey": "No rule"}
 COL = {"green": "#0aac23", "amber": "#fbb315", "red": "#dc3c3d", "grey": "#b8b8b8"}
 
@@ -73,7 +78,7 @@ def role_lens(a: dict, comp) -> None:
             col.markdown(
                 f"<div style='border:{'2px solid #257de0' if me else '1px solid #e2e8f0'};border-top:4px solid {COL[lt]};"
                 f"border-radius:8px;padding:8px 10px;margin-bottom:10px;background:{'#eff6ff' if me else '#fff'};min-height:118px'>"
-                f"<div style='font-weight:600;display:flex;justify-content:space-between'><span>{DOT[lt]} {role}{' · you' if me else ''}</span>"
+                f"<div style='font-weight:600;display:flex;justify-content:space-between'><span>{sq(lt)}{role}{' · you' if me else ''}</span>"
                 f"<span style='font-size:0.75em;font-weight:500;color:#475569'>{WORD[lt]}</span></div>"
                 f"<div style='font-size:0.78em;color:#64748b;margin-bottom:4px'>{q}</div>{body}</div>",
                 unsafe_allow_html=True)
@@ -100,7 +105,7 @@ def liquidity_diagnostic(a: dict) -> None:
     for i, (name, q, key, k) in enumerate(STEPS, 1):
         lt = light(key, r.get(key))
         lts.append(lt)
-        rows.append({"Step": i, "Ratio": name, "Question it answers": q, "Value": f(r.get(key), k), "Signal": f"{DOT[lt]} {WORD[lt]}"})
+        rows.append({"Step": i, "Ratio": name, "Question it answers": q, "Value": f(r.get(key), k), "Signal": WORD[lt]})
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     paper = lts[0] in ("green", "amber")
     cash_red = sum(1 for x in (lts[2], lts[3], lts[4]) if x == "red")
@@ -141,9 +146,9 @@ def dupont(a: dict) -> None:
     em = rt.loc["em", years[-1]] if "em" in rt.index else float("nan")
     ib = rt.loc["interest_burden", years[-1]] if "interest_burden" in rt.index else float("nan")
     if ok(em) and em > 3:
-        st.caption(f"⚠ ROE leans on borrowing (equity multiplier {em:.1f}x): returns are being bought with debt, which is the lender's risk.")
+        st.caption(f"ROE leans on borrowing (equity multiplier {em:.1f}x): returns are being bought with debt, which is the lender's risk.")
     if ok(ib) and ib < 0.6:
-        st.caption(f"⚠ Interest eats {(1 - ib) * 100:.0f}% of operating profit (interest burden {ib:.2f}).")
+        st.caption(f"Interest eats {(1 - ib) * 100:.0f}% of operating profit (interest burden {ib:.2f}).")
 
 
 # ------------------------------------------------------------------ fund-diversion checks, CPS, fraud triangle
@@ -208,18 +213,18 @@ def forensic_extras(a: dict, comp, sym: str) -> None:
     if ok(fx["rp_adv"]) and ok(rev_cr) and rev_cr > 0:
         v = fx["rp_adv"] / rev_cr
         lt = _lt(v, 0.10, 0.50)
-        rows.append(["Advance-to-revenue", "Related-party advances / Revenue", f"{v * 100:.0f}%", f"{DOT[lt]} normal 2-10%, above 50% = huge red flag", "Coffee Day: 83%"])
+        rows.append(["Advance-to-revenue", "Related-party advances / Revenue", f"{v * 100:.0f}%", f"normal 2-10%, above 50% = huge red flag", "Coffee Day: 83%"])
     else:
-        rows.append(["Advance-to-revenue", "Related-party advances / Revenue", "–", "⚪ needs the annual report figure", "Coffee Day: 83%"])
+        rows.append(["Advance-to-revenue", "Related-party advances / Revenue", "–", "Needs the annual report figure", "Coffee Day: 83%"])
     # Purchase-to-inventory
     dinv = (row.inv - prev.inv) / 1e7 if prev is not None and ok(row.inv, ) and ok(prev.inv) else float("nan")
     if ok(fx["purchases"]) and ok(dinv) and dinv > 0:
         v = fx["purchases"] / dinv
         lt = _lt(v, 20, 60)
-        rows.append(["Purchase-to-inventory", "Purchases / Increase in inventory", f"{v:.0f}x", f"{DOT[lt]} purchases should show up in stock or sales", "Stock-diversion cases"])
+        rows.append(["Purchase-to-inventory", "Purchases / Increase in inventory", f"{v:.0f}x", f"purchases should show up in stock or sales", "Stock-diversion cases"])
     else:
         why = "inventory did not rise this year" if ok(dinv) and dinv <= 0 else "needs purchases from the annual report"
-        rows.append(["Purchase-to-inventory", "Purchases / Increase in inventory", "–", f"⚪ {why}", "Stock-diversion cases"])
+        rows.append(["Purchase-to-inventory", "Purchases / Increase in inventory", "–", why.capitalize(), "Stock-diversion cases"])
     # CPS
     if all(ok(fx[k]) for k in ("sec_now", "sec_prev", "unsec_now", "unsec_prev")) and (fx["sec_now"] + fx["unsec_now"]) > 0 \
             and (fx["sec_prev"] + fx["unsec_prev"]) > 0:
@@ -228,9 +233,9 @@ def forensic_extras(a: dict, comp, sym: str) -> None:
         cps = s_now - s_prev
         lt = "red" if cps < -0.10 else ("amber" if cps < -0.03 else "green")
         rows.append(["Collateral Propensity Score", "Secured share of debt, change vs last year", f"{cps * 100:+.0f} pts ({s_prev * 100:.0f}% → {s_now * 100:.0f}%)",
-                     f"{DOT[lt]} a shift to unsecured debt can mean assets are already pledged", "IL&FS, DHFL"])
+                     f"a shift to unsecured debt can mean assets are already pledged", "IL&FS, DHFL"])
     else:
-        rows.append(["Collateral Propensity Score", "Secured share of debt, change vs last year", "–", "⚪ needs secured/unsecured split from the annual report", "IL&FS, DHFL"])
+        rows.append(["Collateral Propensity Score", "Secured share of debt, change vs last year", "–", "Needs secured/unsecured split from the annual report", "IL&FS, DHFL"])
     st.dataframe(pd.DataFrame(rows, columns=["Check", "Formula", "Value", "Reading", "Precedent"]), hide_index=True, width="stretch")
 
     # Fraud triangle
@@ -262,7 +267,7 @@ def forensic_extras(a: dict, comp, sym: str) -> None:
                                     (c3, "Rationalisation", rational, "signs it may already be happening")]:
         n = sum(1 for _, on, _ in items if on)
         lt = "red" if n >= 2 else ("amber" if n == 1 else "green")
-        body = "".join(f"<div style='font-size:0.88em'>{'🔴' if on else '⚪'} {lab} <span style='color:#64748b'>({why})</span></div>"
+        body = "".join(f"<div style='font-size:0.88em'>{sq('red' if on else 'grey')}{lab} <span style='color:#64748b'>({why})</span></div>"
                        for lab, on, why in items)
         col.markdown(f"<div style='border:1px solid #e2e8f0;border-top:4px solid {COL[lt]};border-radius:8px;padding:8px 10px;min-height:170px'>"
                      f"<b>{title}</b> · {n} of {len(items)}<div style='font-size:0.78em;color:#64748b;margin-bottom:4px'>{note}</div>{body}</div>",
