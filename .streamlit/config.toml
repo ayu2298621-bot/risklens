@@ -33,3 +33,7 @@ secondaryBackgroundColor = "#FFFFFF"
 [server]
 headless = true
 maxUploadSize = 200
+
+
+[client]
+toolbarMode = "minimal"
