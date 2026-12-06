@@ -16,6 +16,7 @@ import streamlit as st
 import ai
 import classviews as CV
 import config as C
+import news as NW
 import report
 import risklab as RL
 from calibration import DD_BANDS, DEFAULT_RATE, RATING_ORDER
@@ -31,6 +32,8 @@ st.set_page_config(page_title="RiskLens · How much can we lose?", page_icon=":m
 # =============================================================================== style
 GOOD, WARN, SERIOUS, CRIT, BLUE, ORANGE, GREY = "#3D7A4F", "#B7791F", "#C4643A", "#A8322D", "#0B6E69", "#C4643A", "#B9C0BA"
 INK, SLATE, RULE, PAPER = "#1B2A3A", "#5E6B78", "#D9DED9", "#F4F5F2"
+WARN_TXT = "#8A5A12"   # amber for text: 5.4:1 on paper (the fill amber is only 3.3:1, fine for bars, not for words)
+GREY = "#848D87"       # neutral marker, 3.1:1 so the square is visible next to its label
 STAGE_COL = {1: GOOD, 2: WARN, 3: CRIT}
 STAGE_ICON = {1: "", 2: "", 3: ""}   # kept for compatibility; status is shown with dot() or words
 
@@ -81,16 +84,79 @@ p,li,.stMarkdown{font-variant-numeric:tabular-nums}
 .att .why{font-size:.9rem;color:var(--ink)}
 .att .a{font-size:.85rem;color:var(--slate);margin-top:3px}
 .att-end{border-top:1px solid var(--rule);margin-bottom:8px}
+/* feature tag: quiet marker for what is distinctive */
+.tag{display:inline-block;font-family:'Public Sans',sans-serif;font-size:.7rem;font-weight:600;letter-spacing:.01em;color:var(--teal);
+ border:1px solid #9CC7C3;background:#EEF6F5;border-radius:3px;padding:0 6px;margin-left:.55em;vertical-align:.22em;line-height:1.55;cursor:help}
+/* your desk today */
+.desk{display:grid;grid-template-columns:repeat(4,1fr);border-top:2px solid var(--ink);border-bottom:1px solid var(--rule);margin:2px 0 22px}
+.desk>div{padding:12px 16px 12px 0;border-right:1px solid var(--rule);margin-right:16px}
+.desk>div:last-child{border-right:0}
+.desk .h{font-size:.8rem;color:var(--slate);font-weight:500}
+.desk .v{font-family:'Source Serif 4',serif;font-size:1.45rem;font-weight:600;color:var(--ink);line-height:1.25;margin:2px 0}
+.desk .v small{font-family:'Public Sans',sans-serif;font-size:.85rem;font-weight:500;color:var(--slate)}
+.desk a{font-size:.85rem;color:var(--teal) !important;text-decoration:none;border-bottom:1px solid #9CC7C3}
+.desk a:hover{border-bottom-color:var(--teal)}
+.gl-h{font-size:.82rem;font-weight:600;color:var(--ink);margin:0 0 4px}
+details.gl{border-top:1px solid #D5DAD4;padding:7px 0}
+details.gl:last-of-type{border-bottom:1px solid #D5DAD4}
+details.gl summary{cursor:pointer;font-size:.88rem;color:var(--ink);list-style:none;display:flex;justify-content:space-between}
+details.gl summary::-webkit-details-marker{display:none}
+details.gl summary:after{content:"+";color:var(--slate);font-weight:500}
+details.gl[open] summary:after{content:"\2212"}
+details.gl p{font-size:.82rem;color:var(--slate);margin:6px 0 2px;line-height:1.5}
+a.hl:focus-visible,.desk a:focus-visible,details.gl summary:focus-visible{outline:2px solid var(--teal);outline-offset:2px;border-radius:2px}
+@media (max-width:900px){.att{grid-template-columns:1fr}.ladder .figs{grid-template-columns:1fr}.desk{grid-template-columns:1fr 1fr}}
+@media (prefers-reduced-motion:reduce){*{transition:none !important;animation:none !important}}
+.qnav{display:flex;align-items:baseline;gap:10px;font-size:.88rem;color:var(--slate);margin:0 0 6px}
+@media (max-width:900px){.desk{grid-template-columns:repeat(2,1fr)}.nr{grid-template-columns:1fr}}
+/* news rows */
+.nr{display:grid;grid-template-columns:minmax(200px,1fr) minmax(300px,3.2fr);gap:4px 22px;padding:12px 4px 10px;border-top:1px solid var(--rule);align-items:baseline}
+.nr .n{font-weight:600;font-size:.98rem;color:var(--ink);display:flex;align-items:baseline}
+.nr .st{font-size:.82rem;color:var(--slate);margin-top:2px}
+.nr .ev{font-size:.8rem;font-weight:600;color:var(--slate);margin-bottom:2px}
+a.hl{color:var(--ink) !important;text-decoration:none;font-size:.95rem;line-height:1.4;border-bottom:1px solid var(--rule)}
+a.hl:hover{border-bottom-color:var(--teal);color:var(--teal) !important}
 .flag{border-left:3px solid;padding:6px 0 6px 12px;margin-bottom:10px;background:none}
 /* metric panels: quieter */
 div[data-testid="stMetric"]{background:#fff;border-color:var(--rule) !important;border-radius:4px !important;padding:12px 16px !important}
 div[data-testid="stMetricLabel"] p{font-size:.82rem;color:var(--slate);font-weight:500}
 div[data-testid="stMetricValue"]{font-family:'Source Serif 4',serif;font-variant-numeric:tabular-nums lining-nums}
 div[data-testid="stMetricDelta"]{font-size:.8rem}
-/* tabs: ink underline */
-button[data-baseweb="tab"] p{font-size:.92rem;font-weight:500}
-div[data-baseweb="tab-highlight"]{background-color:var(--ink) !important;height:2px}
-button[data-baseweb="tab"][aria-selected="true"] p{color:var(--ink);font-weight:600}
+/* ---- shadcn/ui component specs, in RiskLens colours ---- */
+/* tabs: segmented list (bg-muted track, p-[3px], rounded-lg; active trigger bg-background + shadow-sm, rounded-md) */
+[data-testid="stTabs"] [role="tablist"]{background:#E6E9E4;border-radius:8px;padding:3px;gap:2px;width:fit-content;max-width:100%;overflow-x:auto;border:0 !important;box-shadow:none !important}
+[data-testid="stTab"]{border-radius:6px !important;padding:5px 12px !important;min-height:0 !important;height:auto !important;border:1px solid transparent !important;background:transparent;margin:0 !important}
+[data-testid="stTab"] p{font-size:.88rem !important;font-weight:500;color:rgba(27,42,58,.62)}
+[data-testid="stTab"]:hover p{color:var(--ink)}
+[data-testid="stTab"][aria-selected="true"]{background:#fff !important;box-shadow:0 1px 3px rgba(27,42,58,.10),0 1px 2px -1px rgba(27,42,58,.10)}
+[data-testid="stTab"][aria-selected="true"] p{color:var(--ink) !important;font-weight:600}
+[data-testid="stTab"]:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(11,110,105,.35) !important}
+[data-testid="stTabs"] .react-aria-SelectionIndicator{display:none !important}
+/* buttons: h-9, rounded-md, text-sm font-medium; outline = border + bg-background + shadow-xs; primary hover 90% */
+button[data-testid^="stBaseButton"]{min-height:36px;border-radius:6px !important;font-weight:500;transition:background-color .15s,box-shadow .15s}
+button[data-testid="stBaseButton-secondary"]{background:#fff;border:1px solid var(--rule);box-shadow:0 1px 2px rgba(27,42,58,.05)}
+button[data-testid="stBaseButton-secondary"]:hover{background:#EEF1EC;border-color:#C9D0C9;color:var(--ink)}
+button[data-testid="stBaseButton-primary"]:hover{background:rgba(11,110,105,.9);border-color:transparent}
+button[data-testid^="stBaseButton"]:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(11,110,105,.35) !important}
+/* inputs: white field, border-input, rounded-md, shadow-xs */
+[data-testid="stTextInputRootElement"],[data-testid="stNumberInput"] div[role="group"],[data-testid="stNumberInputContainer"],
+[data-testid="stSelectbox"] div[role="group"],[data-testid="stMultiSelect"] div[role="group"],[data-testid="stTextArea"] textarea,
+[data-testid="stDateInput"] [data-baseweb="input"]{background:#fff !important;border-radius:6px !important;box-shadow:0 1px 2px rgba(27,42,58,.05)}
+[data-testid="stNumberInput"] button{background:#fff !important}
+div[data-baseweb="input"],div[data-baseweb="select"]>div{box-shadow:0 1px 2px rgba(27,42,58,.05)}
+div[data-baseweb="input"] input,div[data-baseweb="base-input"] input,div[data-baseweb="input"] textarea{background:#fff !important}
+/* cards: rounded-xl border bg-card shadow-sm (metric panels and bordered boxes only) */
+div[data-testid="stMetric"]{border-radius:10px !important;box-shadow:0 1px 3px rgba(27,42,58,.07),0 1px 2px -1px rgba(27,42,58,.07)}
+div[data-testid="stVerticalBlockBorderWrapper"],div[data-testid="stExpander"] details{border-radius:10px !important}
+.ladder{border-radius:10px !important;box-shadow:0 1px 3px rgba(27,42,58,.07),0 1px 2px -1px rgba(27,42,58,.07)}
+[data-testid="stPlotlyChart"]{border-radius:10px;overflow:hidden;border:1px solid #E6E9E4}
+/* badges: rounded-full, px-2 py-0.5, text-xs font-medium */
+.tag{border-radius:999px !important;padding:1px 8px !important;font-weight:500 !important}
+.chip{border-radius:999px !important;padding:1px 9px !important;font-weight:500 !important}
+.badge{display:inline-flex;align-items:center;border-radius:999px;padding:1px 8px;font-size:.74rem;font-weight:500;border:1px solid transparent;white-space:nowrap;vertical-align:.08em}
+.badge.crit{background:#F6E7E6;color:#8E2A26;border-color:#E8C7C4}
+.badge.warn{background:#F7EEDD;color:#8A5A12;border-color:#E9D6B0}
+.badge.good{background:#E6F0E9;color:#2F6340;border-color:#C6DCCD}
 /* containers with border */
 div[data-testid="stVerticalBlockBorderWrapper"]{border-radius:4px}
 /* sidebar wordmark */
@@ -305,15 +371,11 @@ with st.sidebar:
                    "rating-agency default rates, with RBI expected-credit-loss stages and lifetime loss for stages 2 and 3.")
     st.markdown(chip(MODE_NAME["extended"], "ext") if ss.ext else chip(MODE_NAME["syllabus"]), unsafe_allow_html=True)
     st.caption("Changes default probabilities, statuses and expected loss on every page.")
-    if not ss.guide:
-        if st.button("Show the how-to guide", use_container_width=True, help="Brings the 4-step guide back to the top of Overview"):
-            ss.guide = True
-            st.toast("The how-to guide is back at the top of Overview.")
     st.divider()
-    st.markdown("**Quick glossary**")
-    for k in ["Expected loss", "Default probability", "Integrity multiplier", "Loss given default", "Stage / risk class"]:
-        with st.popover(k, use_container_width=True):
-            st.write(GLOSS[k])
+    st.markdown("<div class='gl-h'>Terms used here</div>" + "".join(
+        f"<details class='gl'><summary>{k}</summary><p>{GLOSS[k]}</p></details>"
+        for k in ["Expected loss", "Default probability", "Integrity multiplier", "Loss given default", "Stage / risk class"]),
+        unsafe_allow_html=True)
     st.divider()
     st.caption("Data: public annual statements and market prices (Yahoo Finance). Demo portfolio with illustrative loan amounts. "
                "Forensic signals mean *look closer*, not proof of wrongdoing.")
@@ -362,7 +424,9 @@ def loss_ladder(sm, sim, lent, n_att, n_all, n_breach, n_lim):
     pts = [("Expected loss", sm["ecl_cr"], INK, "average year, scenario-weighted"),
            ("Severe downturn", sm["ecl_severe_cr"], WARN, "EBITDA −40%, rates +300 bp"),
            ("1-in-100-year loss", sim["q99"], CRIT, "worst 1% of 20,000 simulated years")]
-    figs = "".join(f"<div class='fig'><div class='v'>₹{v:,.0f} cr</div><div class='l'><span class='k' style='background:{c}'></span>{l}</div>"
+    tg = {"Expected loss": tag("integrity-adjusted", "Default probabilities are raised when forensic checks find signs of "
+                                                     "earnings manipulation or weak cash backing. See Methodology.")}
+    figs = "".join(f"<div class='fig'><div class='v'>₹{v:,.0f} cr</div><div class='l'><span class='k' style='background:{c}'></span>{l}{tg.get(l, '')}</div>"
                    f"<div class='d'>{v / lent:.1%} of the book, {d}</div></div>" for l, v, c, d in pts)
     ticks = "".join(f"<div class='tick' style='left:{min(v / lent, 1) * 100:.2f}%;background:{c}' title='{l}: ₹{v:,.0f} cr'></div>"
                     for l, v, c, _ in pts)
@@ -424,6 +488,27 @@ def decision_box(sym, name, suggested):
             st.caption(f"You are overriding the suggestion ({suggested}). Add a note saying why.")
 
 
+def badge(text, stage):
+    """Status pill (shadcn badge): colour plus the word, never colour alone."""
+    return f"<span class='badge {({1: 'good', 2: 'warn', 3: 'crit'})[int(stage)]}'>{text}</span>"
+
+
+def tag(text, tip=""):
+    """Small marker for a distinctive capability; the tooltip says what it means in one line."""
+    tip = str(tip).replace("&", "&amp;").replace("'", "&#39;").replace('"', "&quot;")
+    return f"<span class='tag' title='{tip}'>{text}</span>"
+
+
+def review_queue(df):
+    """Borrowers that need a decision: impaired first, then watch, largest expected loss first."""
+    q = df[df["stage"] >= 2].sort_values(["stage", "ecl_cr"], ascending=[False, False])
+    return list(q["symbol"]), dict(zip(df["symbol"], df["name"]))
+
+
+def anchor(name):
+    st.markdown(f"<div id='{name}' style='position:relative;top:-70px'></div>", unsafe_allow_html=True)
+
+
 def keep_tick(label, store_key):
     """Checkbox whose value lives in a plain session key, so it survives tabs that are not drawn."""
     wk = f"w_{store_key}"
@@ -431,9 +516,250 @@ def keep_tick(label, store_key):
                 on_change=lambda: ss.__setitem__(store_key, ss[wk]))
 
 
-def open_borrower(sym):
+def open_borrower(sym, tab=None):
     ss["sel_sym"] = sym
-    st.switch_page(PAGES["borrower"])
+    st.switch_page(PAGES["borrower"], query_params={"sym": sym, **({"tab": tab} if tab else {})})
+
+
+# =============================================================================== news radar
+NEWS_TTL = 6 * 3600
+SEV_COL = {"serious": CRIT, "watch": WARN, "positive": GOOD, "info": GREY, "ignore": GREY}
+SEV_WORD = {"serious": "Serious", "watch": "Watch", "positive": "Positive", "info": "No signal", "ignore": "Not about borrower"}
+
+
+@st.cache_resource
+def _news_store():
+    return {}
+
+
+def news_pairs(df):
+    return tuple((r["symbol"], C.KNOWN_NAMES.get(r["symbol"], (r["name"],))[0]) for _, r in df.iterrows())
+
+
+def get_news(pairs):
+    v = _news_store().get(tuple(pairs))
+    return v[1] if v and time.time() - v[0] < NEWS_TTL else None
+
+
+def run_news(pairs):
+    store = _news_store()
+    res = NW.scan(list(pairs), KEY, on_partial=lambda r: store.__setitem__(tuple(pairs), (time.time(), r)))
+    store[tuple(pairs)] = (time.time(), res)
+    return res
+
+
+def start_news(pairs):
+    """Scan in a background thread so the page never waits for the news (and a click never cancels the scan)."""
+    import threading
+    pend = _news_store().setdefault("_pending", {})
+    if time.time() - pend.get(tuple(pairs), 0) < 180:
+        return
+
+    def work():
+        try:
+            run_news(pairs)
+        finally:
+            pend.pop(tuple(pairs), None)
+    pend[tuple(pairs)] = time.time()
+    threading.Thread(target=work, daemon=True).start()
+
+
+def news_cached(sym):
+    """This borrower's rows from any fresh scan already in memory, without fetching anything."""
+    for k, v in list(_news_store().items()):
+        if k != "_pending" and time.time() - v[0] < NEWS_TTL and any(s_ == sym for s_, _ in k):
+            return [r for r in v[1]["rows"] if r["symbol"] == sym]
+    return None
+
+
+def news_tab_label(sym):
+    """'News (2)' when there are recent serious or watch items, so the tab itself signals that something happened."""
+    n = sum(1 for r in (news_cached(sym) or []) if r["severity"] in ("serious", "watch") and (NW.days_ago(r["date"]) or 0) <= 30)
+    return f"News ({n})" if n else "News"
+
+
+def news_for(sym, name):
+    """This borrower's rows: reuse any fresh book scan that includes it, otherwise scan just this one."""
+    for k, v in list(_news_store().items()):
+        if k == "_pending":
+            continue
+        t, res = v
+        if time.time() - t < NEWS_TTL and any(s_ == sym for s_, _ in k):
+            return res, [r for r in res["rows"] if r["symbol"] == sym]
+    res = run_news(((sym, name),))
+    return res, res["rows"]
+
+
+@st.fragment(run_every=3)
+def _news_wait(pairs, have):
+    """Polls every 3 s while the scan (or its AI pass) is running, then redraws the page."""
+    res = get_news(pairs)
+    if (res is not None and not have) or (res is not None and have and not res.get("ai_pending")):
+        st.rerun(scope="app")
+    if not have:
+        st.markdown(f"<div class='s'>Checking recent headlines for all {len(pairs)} borrowers. Results appear here in a few seconds.</div>",
+                    unsafe_allow_html=True)
+
+
+def _when(iso):
+    d = NW.days_ago(iso)
+    if d is None:
+        return "Undated"
+    if d <= 0:
+        return "Today"
+    if d == 1:
+        return "Yesterday"
+    return f"{d} days ago" if d < 14 else pd.Timestamp(iso).strftime("%-d %b %Y")
+
+
+def _esc(t):
+    return str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def news_row_html(r, show_borrower=True, more=0):
+    who = f"<div class='n'>{dot(SEV_COL[r['severity']])}{_esc(r['borrower'])}</div>" if show_borrower else \
+          f"<div class='n'>{dot(SEV_COL[r['severity']])}{SEV_WORD[r['severity']]}</div>"
+    src = re.sub(r"^https?://(www\.)?|/$", "", str(r["source"]))
+    return (f"<div class='nr'><div>{who}<div class='st'>{_when(r['date'])}</div></div>"
+            f"<div><div class='ev'>{_esc(r['label'])}</div>"
+            f"<a class='hl' href='{_esc(r['url'])}' target='_blank' rel='noopener'>{_esc(r['title'])}</a>"
+            f"<div class='st'>{_esc(src)}{' &nbsp;|&nbsp; ' + _esc(r['why']) if r['by'] == 'AI' and r['why'] else ''}"
+            f"{f' &nbsp;|&nbsp; <b>{more} more credit headline' + ('s' if more > 1 else '') + '</b>' if more else ''}</div></div></div>")
+
+
+def news_footnote(res):
+    t = pd.Timestamp(res["at"]).tz_convert("Asia/Kolkata").strftime("%-d %b, %H:%M IST")
+    srcs = sorted({v for v in res["sources"].values() if v}) or ["no source answered"]
+    lab = ("Gemini read the headlines" if res["labelled_by"] == "AI" else
+           "keyword rules for now; Gemini is reading the headlines and will refine them" if res.get("ai_pending") else
+           "keyword rules (AI off or busy)")
+    return (f"Headlines from {', '.join(srcs)}, last 60 days, checked {t}. Event labels: {lab}; severity is fixed per event type. "
+            "News never changes a score by itself: confirm an event on the borrower's News tab.")
+
+
+def news_panel(df, pairs, md):
+    anchor("in-the-news")
+    st.markdown("### In the news" + tag("AI early warning", "Headlines for every borrower, read and labelled by Gemini. "
+                                                          "Nothing changes a score until you confirm it."), unsafe_allow_html=True)
+    res = get_news(pairs)
+    if res is None:
+        start_news(pairs)
+        _news_wait(pairs, False)
+        return
+    if res.get("ai_pending"):
+        _news_wait(pairs, True)
+    if not any(res["sources"].values()):
+        st.warning("No news source answered just now, so recent headlines are not shown. Scores are unaffected.")
+        if st.button("Check the news again"):
+            _news_store().pop(tuple(pairs), None)
+            st.rerun()
+        return
+    rows = [r for r in res["rows"] if r["severity"] in ("serious", "watch") and (NW.days_ago(r["date"]) or 0) <= 30]
+    serious_b = sorted({r["borrower"] for r in rows if r["severity"] == "serious"})
+    pos = sum(1 for r in res["rows"] if r["severity"] == "positive")
+    if serious_b:
+        lead = (f"**{len(serious_b)} of {len(pairs)} borrowers** had serious credit news in the last 30 days: "
+                f"{', '.join(serious_b)}.")
+    else:
+        lead = f"No serious credit news in the last 30 days across {len(pairs)} borrowers."
+    n_watch = len({r['borrower'] for r in rows if r['severity'] == 'watch'})
+    st.markdown(lead + (f" {n_watch} more {'has' if n_watch == 1 else 'have'} items to watch." if n_watch else "") +
+                (f" {pos} credit-positive headline{'' if pos == 1 else 's'}." if pos else ""))
+    by_b = {}
+    for r in rows:                      # rows are already most severe first, then newest: keep one story per borrower
+        by_b.setdefault(r["symbol"], []).append(r)
+    for i, (sym_, rs) in enumerate(list(by_b.items())[:4]):
+        r = rs[0]
+        more = len(rs) - 1
+        c1, c2 = st.columns([6, 1.1], vertical_alignment="center")
+        c1.markdown(news_row_html(r, more=more), unsafe_allow_html=True)
+        if c2.button("Open", key=f"nopen_{i}", use_container_width=True, help=f"News and full analysis of {r['borrower']}"):
+            open_borrower(r["symbol"], news_tab_label(r["symbol"]))
+    if rows:
+        st.markdown("<div class='att-end'></div>", unsafe_allow_html=True)
+    rest = [r for r in res["rows"] if r["severity"] != "ignore"]
+    with st.expander(f"All {len(rest)} headlines about the book"):
+        st.dataframe(pd.DataFrame([{"When": _when(r["date"]), "Borrower": r["borrower"], "Signal": SEV_WORD[r["severity"]],
+                                    "Event": r["label"], "Headline": r["title"], "Source": r["source"], "Link": r["url"]}
+                                   for r in rest]).style.map(
+                         lambda v: {"Serious": f"color:{CRIT};font-weight:600", "Watch": f"color:{WARN_TXT};font-weight:600",
+                                    "Positive": f"color:{GOOD}"}.get(v, ""), subset=["Signal"]),
+                     hide_index=True, width="stretch",
+                     column_config={"Link": st.column_config.LinkColumn(display_text="Read")})
+    f1, f2 = st.columns([6, 1.1], vertical_alignment="center")
+    f1.caption(news_footnote(res))
+    if f2.button("Check again", key="news_refresh", use_container_width=True, disabled=bool(res.get("ai_pending"))):
+        _news_store().pop(tuple(pairs), None)
+        st.rerun()
+
+
+def _tick_from_news(store):
+    ss[store] = True
+    ss[f"w_{store}"] = True
+
+
+def news_tab(sym, name):
+    st.markdown("#### What the news says about this borrower")
+    with st.spinner("Reading recent headlines…"):
+        res, rows = news_for(sym, name)
+    if not res["sources"].get(sym):
+        st.warning("No news source answered for this borrower just now. Scores are unaffected; try again in a few minutes.")
+        return
+    hard = [r for r in rows if r["severity"] == "serious" and r["suggests"]]
+    for kind, (prefix, label) in NW.TICKS.items():
+        hits = [r for r in hard if r["suggests"] == kind]
+        if not hits:
+            continue
+        store = f"{prefix}{sym}"
+        with st.container(border=True):
+            if ss.get(store):
+                st.markdown(f"{dot(GOOD)}**{label}** is ticked and included in the score. "
+                            "To undo it, open Summary → Audit opinion and default.", unsafe_allow_html=True)
+            else:
+                st.markdown(f"{dot(CRIT)}**The news suggests ticking: {label}.** "
+                            f"{len(hits)} headline{'s' if len(hits) > 1 else ''} point{'' if len(hits) > 1 else 's'} to it. "
+                            "Read the source first; the score only changes once you confirm.", unsafe_allow_html=True)
+                for r in hits[:3]:
+                    st.markdown(f"<a class='hl' href='{_esc(r['url'])}' target='_blank' rel='noopener'>{_esc(r['title'])}</a>"
+                                f" <span class='s'>{_esc(r['source'])}, {_when(r['date'])}</span>", unsafe_allow_html=True)
+                st.button(f"I've checked the source: tick it", key=f"nt_{kind}_{sym}", type="primary",
+                          on_click=_tick_from_news, args=(store,))
+    view = st.segmented_control("Show", ["Credit signals", "All headlines"], default="Credit signals", key=f"nv_{sym}")
+    keep = ("serious", "watch", "positive") if view != "All headlines" else ("serious", "watch", "positive", "info")
+    shown = sorted([r for r in rows if r["severity"] in keep], key=lambda r: r["date"], reverse=True)
+    counts = {k: sum(1 for r in rows if r["severity"] == k) for k in ("serious", "watch", "positive")}
+    st.markdown(f"<div class='s'>{len(rows)} headlines in the last 60 days: {counts['serious']} serious, {counts['watch']} to watch, "
+                f"{counts['positive']} positive, the rest routine or about other companies.</div>", unsafe_allow_html=True)
+    if not shown:
+        st.markdown("No credit signals in the last 60 days. Switch to **All headlines** to see everything that was found.")
+    else:
+        st.markdown("".join(news_row_html(r, show_borrower=False) for r in shown) + "<div class='att-end'></div>",
+                    unsafe_allow_html=True)
+    st.caption(news_footnote(res))
+
+
+def queue_nav(sym, md):
+    """Work through every flagged loan in order without going back to the Overview."""
+    bdf = get_book(md)[0]
+    if bdf.empty:
+        return
+    queue, nm = review_queue(bdf)
+    if sym not in queue:
+        return
+    i = queue.index(sym)
+    done = sum(1 for s_ in queue if s_ in ss.get("decisions", {}))
+    c1, c2, c3 = st.columns([3.2, 1, 1.6], vertical_alignment="center")
+    c1.markdown(f"<div class='qnav'><b style='color:var(--ink)'>Review queue: {i + 1} of {len(queue)}</b>"
+                f"<span>{done} decided so far</span></div>", unsafe_allow_html=True)
+    if i > 0 and c2.button("Previous", key="q_prev", use_container_width=True, help=nm.get(queue[i - 1], "")):
+        open_borrower(queue[i - 1])
+    if i + 1 < len(queue):
+        nxt = nm.get(queue[i + 1], queue[i + 1]).replace(" Limited", "")
+        if c3.button(f"Next: {nxt}", key="q_next", type="primary" if sym in ss.get("decisions", {}) else "secondary",
+                     use_container_width=True):
+            open_borrower(queue[i + 1])
+    else:
+        c3.page_link(PAGES["overview"], label="Queue done: back to Overview", icon=":material/check:", use_container_width=True)
 
 
 # =============================================================================== PAGE: overview
@@ -445,14 +771,6 @@ def page_overview():
     st.markdown(f"<div class='sub'>{len(df)} borrowers, ₹{lent:,.0f} crore lent<span class='sep'></span>"
                 f"{chip(MODE_NAME['extended'], 'ext') if ss.ext else chip(MODE_NAME['syllabus'])}<span class='sep'></span>"
                 f"Data as of {asof}</div>", unsafe_allow_html=True)
-    if ss.guide:
-        g1, g2 = st.columns([10, 1])
-        g1.markdown("<div class='guide'><b>Start here.</b> The scale below shows how much the book could lose. Act on the "
-                    "borrowers under <b>Needs attention now</b>, open any borrower from the register for the full story, and see "
-                    "bad years and what drives them in <b>Risk lab</b>.</div>", unsafe_allow_html=True)
-        if g2.button("Got it", help="Hide this guide"):
-            ss.guide = False
-            st.rerun()
     if from_snap:
         snapshot_note(asof)
 
@@ -476,6 +794,29 @@ def page_overview():
     n_breach = sum(x["breach"] for x in lc)
     sim = RL.simulate(df)
 
+    pairs = news_pairs(df)
+    queue, _nm = review_queue(df)
+    decided = sum(1 for s_ in queue if s_ in ss.get("decisions", {}))
+    nres = get_news(pairs)
+    if nres:
+        recent = [r for r in nres["rows"] if (NW.days_ago(r["date"]) or 0) <= 30]
+        n_ser = len({r["symbol"] for r in recent if r["severity"] == "serious"})
+        n_wat = len({r["symbol"] for r in recent if r["severity"] == "watch"})
+        news_v = (f"{n_ser} <small>serious, {n_wat} to watch</small>")
+    else:
+        news_v = "<small>checking…</small>"
+    worst_l = max(lc, key=lambda x: x["utilisation"])
+    st.markdown(
+        "<div class='desk' aria-label='Your desk today'>"
+        f"<div><div class='h'>Decisions due</div><div class='v'>{len(queue) - decided} <small>of {len(queue)} flagged</small></div>"
+        f"<a href='#needs-attention' target='_self'>Start the review</a></div>"
+        f"<div><div class='h'>Credit news, last 30 days</div><div class='v'>{news_v}</div>"
+        f"<a href='#in-the-news' target='_self'>Read the news</a></div>"
+        f"<div><div class='h'>Risk limits breached</div><div class='v'>{n_breach} <small>of {len(lc)} limits</small></div>"
+        f"<a href='#limits' target='_self'>See the limits</a></div>"
+        f"<div><div class='h'>Committee pack</div><div class='v'>{len(ss.watch)} <small>on the watch-list</small></div>"
+        f"<a href='#committee' target='_self'>Prepare the pack</a></div></div>", unsafe_allow_html=True)
+
     loss_ladder(sm, sim, lent, n_att, len(df), n_breach, len(lc))
 
     top = df.sort_values("ecl_cr", ascending=False)
@@ -489,6 +830,7 @@ def page_overview():
                    f"({worst['actual']:.0%} vs cap {worst['cap']:.0%})." if n_breach else "All risk limits are within appetite."),
                 head_stage)
 
+    anchor("needs-attention")
     st.markdown("### Needs attention now")
     att = df[df["stage"] >= 2].sort_values(["stage", "ecl_cr"], ascending=[False, False]).head(3)
     if att.empty:
@@ -498,13 +840,20 @@ def page_overview():
             stg = int(r["stage"])
             rc1, rc2 = st.columns([6, 1.1], vertical_alignment="center")
             rc1.markdown(f"<div class='att'>"
-                         f"<div><div class='n'>{dot(STAGE_COL[stg])}{r['name']}</div><div class='st'>{STAGE_TXT[md][stg]}</div></div>"
+                         f"<div><div class='n'>{r['name']}</div><div class='st' style='margin-top:4px'>{badge(STAGE_TXT[md][stg], stg)}</div></div>"
                          f"<div><div class='el'>₹{r['ecl_cr']:,.0f} cr</div><div class='st'>expected, of ₹{r['ead_cr']:,.0f} cr lent</div></div>"
-                         f"<div><div class='why'>{r['reason'] or r['top_flag']}</div><div class='a'>Suggested: {r['action']}</div></div>"
+                         f"<div><div class='why'>{r['reason'] or r['top_flag']}</div><div class='a'>"
+                         + (f"{dot(GOOD)}Your decision: {ss.decisions[r['symbol']]}" if r['symbol'] in ss.get('decisions', {})
+                            else f"Suggested: {r['action']}") + "</div></div>"
                          f"</div>", unsafe_allow_html=True)
             if rc2.button("Open", key=f"open_{r['symbol']}", use_container_width=True, help=f"Full analysis of {r['name']}"):
                 open_borrower(r["symbol"])
         st.markdown("<div class='att-end'></div>", unsafe_allow_html=True)
+        if n_att > len(att):
+            st.markdown(f"<div class='s'>{n_att - len(att)} more loans are on watch. Each borrower page has <b>Next in queue</b>, "
+                        "so you can work through all of them in order.</div>", unsafe_allow_html=True)
+
+    news_panel(df, pairs, md)
 
     st.write("")
     c1, c2 = st.columns([1.25, 1])
@@ -575,6 +924,7 @@ def page_overview():
             else:
                 st.success("No borrower moved to a worse status this year.")
     with c2:
+        anchor("limits")
         st.markdown("### Are we within our risk limits?")
         for x in lc:
             colr = CRIT if x["breach"] else (WARN if x["utilisation"] > 0.8 else GOOD)
@@ -586,7 +936,7 @@ def page_overview():
                         f"<div style='display:flex;justify-content:space-between;gap:12px;align-items:baseline'>"
                         f"<span><b style='font-weight:600'>{x['limit']}</b>"
                         f"{drv}</span>"
-                        f"<span class='s' style='white-space:nowrap'><b style='color:{colr};font-weight:600'>{label}</b>&nbsp; "
+                        f"<span class='s' style='white-space:nowrap'><b style='color:{WARN_TXT if colr == WARN else colr};font-weight:600'>{label}</b>&nbsp; "
                         f"{x['actual']:.1%} vs {x['cap']:.1%} cap</span></div>"
                         + (f"<div class='s' style='margin-top:-2px'>{x['driver']}</div>" if x["driver"] else "")
                         + f"<div style='position:relative;height:8px;background:#ECEFEA;border-radius:1px;margin-top:6px'>"
@@ -597,7 +947,9 @@ def page_overview():
         st.caption(f"Concentration index (HHI): borrowers {sm['hhi_borrower']:,.0f} · sectors {sm['hhi_sector']:,.0f} "
                    "(above 2,500 = highly concentrated)")
         with st.container(border=True):
-            st.markdown("**Bad-year view**")
+            st.markdown("**Bad-year view**" + tag("20,000-year simulation", "One-factor credit simulation with Basel II "
+                                                                     "asset correlation; defaults cluster in bad years."),
+                        unsafe_allow_html=True)
             st.markdown(f"In 1 year out of 100 the book could lose **₹{sim['q99']:,.0f} cr**, "
                         f"{sim['q99'] / max(sim['mean'], 1):.1f}× the average year. See who drives it and which assumptions matter.")
             st.page_link(PAGES["risklab"], label="Open Risk lab", icon=":material/stacked_line_chart:")
@@ -613,11 +965,11 @@ def page_overview():
                          "Lent (₹ cr)": reg["ead_cr"], "Default risk": reg["ia_pd"] * 100, "Loss if default": reg["lgd"] * 100,
                          "Expected loss (₹ cr)": reg["ecl_cr"], "Suggested action": reg["action"]})
     def _st_col(v):
-        return {"Impaired": f"color:{CRIT};font-weight:600", "Watch": f"color:{WARN};font-weight:600",
+        return {"Impaired": f"color:{CRIT};font-weight:600", "Watch": f"color:{WARN_TXT};font-weight:600",
                 "Performing": f"color:{GOOD}", "Worse": f"color:{CRIT}", "Better": f"color:{GOOD}"}.get(v, "")
     view = view.style.map(_st_col, subset=["Status", "vs last year"])
     sel = st.dataframe(view, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="reg_sel",
-                       height=min(36 * (len(reg) + 1) + 4, 640),
+                       height=min(35 * (len(reg) + 1) + 3, 640),
                        column_config={"Default risk": st.column_config.NumberColumn(format="%.2f%%", help=GLOSS["Default probability"]),
                                       "Loss if default": st.column_config.NumberColumn(format="%.0f%%", help=GLOSS["Loss given default"]),
                                       "Expected loss (₹ cr)": st.column_config.ProgressColumn(format="₹%.1f", min_value=0,
@@ -627,6 +979,7 @@ def page_overview():
     if rows:
         open_borrower(reg.iloc[rows[0]]["symbol"])
 
+    anchor("committee")
     st.markdown("### For the committee")
     names = dict(zip(reg["name"], reg["symbol"]))
     t_w, t_ai, t_dl = st.tabs([f"Watch-list ({len(ss.watch)})", "AI briefing", "Downloads"])
@@ -651,7 +1004,9 @@ def page_overview():
                            "severe_loss_cr": round(r["ecl_severe_cr"], 1), "action": r["action"], "main_reason": r["reason"]}
                           for _, r in top.iterrows()]}
     with t_ai:
-        st.caption("A one-page note for the risk committee, written from the numbers above. Every number in it is checked.")
+        st.markdown("<span class='s'>A one-page note for the risk committee, written from the numbers above.</span>"
+                    + tag("AI, fact-checked", "Every number the AI writes is matched against the model before it is shown."),
+                    unsafe_allow_html=True)
         if st.button("Draft with AI", type="primary", disabled=not KEY):
             try:
                 with st.spinner("Reading the whole book…"):
@@ -712,7 +1067,9 @@ def pd_waterfall(a, b, cal):
 
 
 def time_machine(sym, name, ead, ten, gov, md):
-    st.markdown("#### Time machine: how would RiskLens have rated this borrower in past years?")
+    st.markdown("#### How would RiskLens have rated this borrower in past years?" + tag("backtest",
+                "The same models run on each past year's statements, to see how early the warning would have come."),
+                unsafe_allow_html=True)
     st.caption("Each year is scored using only the statements and prices available at that year-end (no look-ahead). "
                "Free data starts at FY2022, so the earliest scorable year is FY2023.")
     with st.spinner("Re-scoring every year…"):
@@ -756,7 +1113,6 @@ def page_borrower():
     md = mode()
     SCEN = scen_dict()
     book = ss.book.dropna()
-    st.markdown("# Borrower deep dive")
     with st.container(border=True):
         cA, cB, cC, cD = st.columns([2.2, 2.4, 1, 1])
         q = cA.text_input("Search any NSE/BSE company", "", placeholder="e.g. Tata Steel, Infosys, Gensol")
@@ -803,7 +1159,7 @@ def page_borrower():
     b, r = a["scenarios"]["Base"], a["ratios"]
     cal = b["pd_info"].get("calibration")
 
-    st.markdown(f"## {comp.name}")
+    st.markdown(f"# {comp.name}")
     st.markdown(f"<div class='sub'>{comp.sector or ''}, {comp.industry or ''}<span class='sep'></span>{sym}<span class='sep'></span>"
                 f"Statements to FY{a['year']}<span class='sep'></span>Share price ₹{comp.market.get('price', float('nan')):,.1f} "
                 f"as of {comp.market.get('as_of', '')}</div>", unsafe_allow_html=True)
@@ -821,8 +1177,10 @@ def page_borrower():
               delta_color="off", delta_arrow="off", border=True, help=GLOSS["Expected loss"])
 
     decision_box(sym, comp.name, a["action"])
+    queue_nav(sym, md)
 
-    tabs = st.tabs(["Summary", "Ratios", "Forensic checks", "Default models", "Time machine", "Stress test", "Peers", "AI analyst"],
+    tabs = st.tabs(["Summary", "Ratios", "Forensic checks", "Default models", "Time machine", "Stress test", "Peers",
+                    news_tab_label(sym), "AI analyst"],
                    key="tab", bind="query-params")
 
     with tabs[0]:
@@ -838,7 +1196,9 @@ def page_borrower():
                                 f"<span class='s'>{f['detail']}</span><br><span class='s'>Precedent: {f['case']} · Check: {f['check']}</span></div>",
                                 unsafe_allow_html=True)
             with R:
-                st.markdown("#### How the default probability was built", help=GLOSS["Integrity multiplier"])
+                st.markdown("#### How the default probability was built" + tag("integrity multiplier",
+                            "RiskLens's own adjustment: forensic warning signs raise the default probability."),
+                            unsafe_allow_html=True)
                 pd_waterfall(a, b, cal)
                 if a["covenants"]:
                     st.markdown("#### Suggested loan conditions (covenants)")
@@ -1021,6 +1381,10 @@ def page_borrower():
 
     with tabs[7]:
         if tabs[7].open:
+            news_tab(sym, comp.name)
+
+    with tabs[8]:
+        if tabs[8].open:
             ctx = ai.borrower_context(a, ss.get(f"peerctx_{sym}"))
             st.caption("The AI only sees RiskLens's own numbers and is not allowed to calculate. Every number it writes is fact-checked.")
             nk = f"note_{sym}_{md}"
@@ -1042,40 +1406,24 @@ def page_borrower():
                     (st.warning if chk["unmatched"] else st.success)(
                         f"Fact check: {chk['matched']} of {chk['checked']} numbers match the calculations"
                         + (f" · not found: {', '.join(chk['unmatched'])}" if chk["unmatched"] else ""))
-            n1, n2 = st.columns(2)
-            with n1:
-                st.markdown("#### News scan")
-                if st.button("Scan recent headlines"):
-                    try:
-                        items = ai.fetch_news(sym)
-                        lab = ai.classify_news(comp.name, items, KEY) if (items and KEY) else items
-                        if not items:
-                            st.info("No recent headlines found.")
-                        for x in lab:
-                            ic = dot({"negative": CRIT, "positive": GOOD}.get(x.get("sentiment"), GREY))
-                            st.markdown(f"{ic} **{x['title']}**  \n<span class='s'>{x['date']} · {x.get('category', '')} · {x.get('why', '')}</span>",
-                                        unsafe_allow_html=True)
-                    except Exception as e:  # noqa: BLE001
-                        st.warning("Couldn't fetch headlines right now. Press the button again in a minute.")
-            with n2:
-                st.markdown("#### Read the annual report for me")
-                pdf = st.file_uploader("Upload the annual report (PDF)", type="pdf", key=f"ar_{sym}")
-                rk = f"ar_res_{sym}"
-                if pdf is not None and st.button("Extract audit & borrowing facts", disabled=not KEY):
-                    with st.spinner("Reading the report (large PDFs take about a minute)…"):
-                        text, n = ai.pdf_text(pdf)
-                        res = ai.read_annual_report(text, KEY)
-                    ss[rk] = {"res": res, "pages": n, "filled": CV.queue_ai_facts(sym, res)}
-                    st.rerun()
-                if rk in ss:
-                    res, n_f = ss[rk]["res"], ss[rk]["filled"]
-                    st.caption(f"Read {ss[rk]['pages']} pages; only audit, borrowing, related-party and contingent-liability passages were sent to the AI.")
-                    if n_f:
-                        st.success(f"Filled {n_f} figures into Forensic checks → 'Annual-report figures'. Check them against the PDF.")
-                    st.json(res)
-                    op = str(res.get("audit_opinion") or "").lower()
-                    if any(w in op for w in ("qualified", "adverse", "disclaimer")) and "unmodified" not in op:
-                        st.error("The audit opinion is modified. Tick it under Summary → 'Audit opinion and default'.")
+            st.markdown("#### Read the annual report for me")
+            pdf = st.file_uploader("Upload the annual report (PDF)", type="pdf", key=f"ar_{sym}")
+            rk = f"ar_res_{sym}"
+            if pdf is not None and st.button("Extract audit & borrowing facts", disabled=not KEY):
+                with st.spinner("Reading the report (large PDFs take about a minute)…"):
+                    text, n = ai.pdf_text(pdf)
+                    res = ai.read_annual_report(text, KEY)
+                ss[rk] = {"res": res, "pages": n, "filled": CV.queue_ai_facts(sym, res)}
+                st.rerun()
+            if rk in ss:
+                res, n_f = ss[rk]["res"], ss[rk]["filled"]
+                st.caption(f"Read {ss[rk]['pages']} pages; only audit, borrowing, related-party and contingent-liability passages were sent to the AI.")
+                if n_f:
+                    st.success(f"Filled {n_f} figures into Forensic checks → 'Annual-report figures'. Check them against the PDF.")
+                st.json(res)
+                op = str(res.get("audit_opinion") or "").lower()
+                if any(w in op for w in ("qualified", "adverse", "disclaimer")) and "unmodified" not in op:
+                    st.error("The audit opinion is modified. Tick it under Summary → 'Audit opinion and default'.")
             st.markdown("#### Ask about this borrower")
             ck = f"chat_{sym}_{md}"
             ss.setdefault(ck, [])
@@ -1597,6 +1945,17 @@ portfolio is simulated over 20,000 years for the bad-year (tail) loss.
     st.markdown("Public annual statements and market prices for any NSE or BSE listed company (Yahoo Finance), refreshed every 30 minutes. "
                 "Non-financial companies only: banks, NBFCs and insurers need different models. Recurring (normalised) earnings are used "
                 "for debt service and default models, so one-off gains do not flatter coverage.")
+    st.markdown("#### News")
+    st.markdown("Every borrower in the book is searched on Google News (India edition) by company name, with Yahoo Finance headlines "
+                "as a fallback, and re-checked every 6 hours. Only headlines and links are stored; articles are not copied. "
+                "Gemini reads the headlines and gives each one an event type; keyword rules do the same job when AI is off. "
+                "Severity is fixed per event type, so the same event always ranks the same way:")
+    st.dataframe(pd.DataFrame([{"Event": v[0], "Severity": SEV_WORD[v[1]],
+                                "Can suggest ticking": NW.TICKS[v[2]][1] if v[2] else ""}
+                               for k, v in NW.EVENTS.items() if k != "not_about"]), hide_index=True, width="stretch")
+    st.markdown("News never changes a score by itself. A serious event that the AI marks as minor (a small fine, say) is shown as "
+                "*watch*. Default, insolvency and auditor events suggest ticking the matching box; the score changes only after "
+                "the analyst reads the source and confirms.")
     st.markdown("#### Glossary")
     st.dataframe(pd.DataFrame(list(GLOSS.items()), columns=["Term", "Meaning"]), hide_index=True, width="stretch")
 

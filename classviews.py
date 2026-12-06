@@ -16,7 +16,7 @@ COLHEX = {"green": "#3D7A4F", "amber": "#B7791F", "red": "#A8322D", "grey": "#B9
 def sq(lt):
     return f"<span class='dot' style='background:{COLHEX[lt]}'></span>"
 WORD = {"green": "Healthy", "amber": "Borderline", "red": "Weak", "grey": "No rule"}
-COL = {"green": "#0aac23", "amber": "#fbb315", "red": "#dc3c3d", "grey": "#b8b8b8"}
+COL = COLHEX  # brand status colours
 
 
 def ok(v):
@@ -76,11 +76,11 @@ def role_lens(a: dict, comp) -> None:
             body = "".join(f"<div style='display:flex;justify-content:space-between;font-size:0.9em'><span>{k}</span><b>{v}</b></div>"
                            for k, v in nums)
             col.markdown(
-                f"<div style='border:{'2px solid #257de0' if me else '1px solid #e2e8f0'};border-top:4px solid {COL[lt]};"
-                f"border-radius:8px;padding:8px 10px;margin-bottom:10px;background:{'#eff6ff' if me else '#fff'};min-height:118px'>"
+                f"<div style='border:{'1.5px solid #1B2A3A' if me else '1px solid #D9DED9'};border-top:3px solid {COL[lt]};"
+                f"border-radius:4px;padding:8px 10px;margin-bottom:10px;background:#fff;min-height:118px'>"
                 f"<div style='font-weight:600;display:flex;justify-content:space-between'><span>{sq(lt)}{role}{' · you' if me else ''}</span>"
-                f"<span style='font-size:0.75em;font-weight:500;color:#475569'>{WORD[lt]}</span></div>"
-                f"<div style='font-size:0.78em;color:#64748b;margin-bottom:4px'>{q}</div>{body}</div>",
+                f"<span style='font-size:0.75em;font-weight:500;color:#5E6B78'>{WORD[lt]}</span></div>"
+                f"<div style='font-size:0.78em;color:#5E6B78;margin-bottom:4px'>{q}</div>{body}</div>",
                 unsafe_allow_html=True)
     st.caption("Market Analyst's real number is the earnings surprise, which needs analyst forecasts that free data doesn't have, "
                "so P/E and EPS growth stand in.")
@@ -267,10 +267,10 @@ def forensic_extras(a: dict, comp, sym: str) -> None:
                                     (c3, "Rationalisation", rational, "signs it may already be happening")]:
         n = sum(1 for _, on, _ in items if on)
         lt = "red" if n >= 2 else ("amber" if n == 1 else "green")
-        body = "".join(f"<div style='font-size:0.88em'>{sq('red' if on else 'grey')}{lab} <span style='color:#64748b'>({why})</span></div>"
+        body = "".join(f"<div style='font-size:0.88em'>{sq('red' if on else 'grey')}{lab} <span style='color:#5E6B78'>({why})</span></div>"
                        for lab, on, why in items)
-        col.markdown(f"<div style='border:1px solid #e2e8f0;border-top:4px solid {COL[lt]};border-radius:8px;padding:8px 10px;min-height:170px'>"
-                     f"<b>{title}</b> · {n} of {len(items)}<div style='font-size:0.78em;color:#64748b;margin-bottom:4px'>{note}</div>{body}</div>",
+        col.markdown(f"<div style='border:1px solid #D9DED9;border-top:3px solid {COL[lt]};border-radius:4px;padding:8px 10px;min-height:170px'>"
+                     f"<b>{title}</b> · {n} of {len(items)}<div style='font-size:0.78em;color:#5E6B78;margin-bottom:4px'>{note}</div>{body}</div>",
                      unsafe_allow_html=True)
     st.caption("Rationalisation is a state of mind and can't be measured directly; the third side uses the forensic scores as evidence "
                "that numbers may already be managed. When all three sides light up, investigate before lending more.")
