@@ -1,0 +1,38 @@
+[theme]
+base = "light"
+primaryColor = "#1F3A93"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F5F6F8"
+textColor = "#0D1B2A"
+linkColor = "#1F3A93"
+linkUnderline = false
+borderColor = "#E3E6EB"
+dataframeBorderColor = "#E3E6EB"
+dataframeHeaderBackgroundColor = "#F5F6F8"
+showWidgetBorder = true
+baseRadius = "3px"
+buttonRadius = "3px"
+font = "Libre Franklin:https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;500;600;700&display=swap, sans-serif"
+headingFont = "Libre Franklin:https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;500;600;700&display=swap, sans-serif"
+headingFontWeights = [700, 600, 600, 600, 600, 600]
+baseFontSize = 15
+metricValueFontSize = "1.75rem"
+metricValueFontWeight = 600
+redColor = "#B3261E"
+orangeColor = "#C4643A"
+yellowColor = "#E39A1F"
+greenColor = "#2E7D4F"
+blueColor = "#1F3A93"
+grayColor = "#5B6675"
+chartCategoricalColors = ["#1F3A93", "#E39A1F", "#B3261E", "#2E7D4F", "#5B6675", "#7A5C99", "#C4643A", "#2F5D8A"]
+
+[theme.sidebar]
+backgroundColor = "#F5F6F8"
+secondaryBackgroundColor = "#FFFFFF"
+
+[server]
+headless = true
+maxUploadSize = 200
+
+[client]
+toolbarMode = "minimal"
